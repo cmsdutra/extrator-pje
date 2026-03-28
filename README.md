@@ -1,0 +1,656 @@
+# Extrator PJE
+
+Ferramenta Python para extração estruturada de peças processuais de documentos PDF exportados pelo sistema **PJe (Processo Judicial Eletrônico)**. Suporta documentos com camada de texto nativa e documentos digitalizados (OCR). Projetado para uso autônomo via linha de comando e como ferramenta nativa (`tool_use`) em sistemas de subagentes LLM.
+
+```
+Entrada:  processo_judicial.pdf   (PDF exportado do PJe)
+Saída:    output/texts/*.txt      (uma peça por arquivo)
+          output/index.json       (índice de metadados para agentes)
+```
+
+---
+
+## Licença
+
+Este projeto é distribuído sob a [GNU General Public License v3.0](https://www.gnu.org/licenses/gpl-3.0.html).
+
+```
+Extrator PJE — Extração estruturada de processos judiciais em PDF
+Copyright (C) 2026
+
+This program is free software: you can redistribute it and/or modify
+it under the terms of the GNU General Public License as published by
+the Free Software Foundation, either version 3 of the License, or
+(at your option) any later version.
+
+This program is distributed in the hope that it will be useful,
+but WITHOUT ANY WARRANTY; without even the implied warranty of
+MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE. See the
+GNU General Public License for more details.
+```
+
+---
+
+## Índice
+
+1. [Requisitos](#1-requisitos)
+2. [Instalação](#2-instalação)
+3. [Uso via linha de comando](#3-uso-via-linha-de-comando)
+   - [Processamento de PDF](#31-processamento-de-pdf)
+   - [Consulta de peças](#32-consulta-de-peças)
+4. [Uso via tools para agentes LLM](#4-uso-via-tools-para-agentes-llm)
+   - [Conceito](#41-conceito)
+   - [Definições das tools](#42-definições-das-tools)
+   - [Integrando ao agente](#43-integrando-ao-agente)
+   - [Exemplo completo de loop de agente](#44-exemplo-completo-de-loop-de-agente)
+5. [Formato do índice JSON](#5-formato-do-índice-json)
+6. [Arquitetura e pipeline](#6-arquitetura-e-pipeline)
+7. [Estrutura de arquivos](#7-estrutura-de-arquivos)
+8. [Configuração](#8-configuração)
+
+---
+
+## 1. Requisitos
+
+### Python
+- Python 3.10 ou superior
+- Bibliotecas (instaladas automaticamente via `pip`):
+  - `PyMuPDF >= 1.23` — leitura e manipulação de PDF
+  - `pdf2image >= 1.16` — conversão PDF → imagem para OCR
+  - `pytesseract >= 0.3` — interface Python para o Tesseract OCR
+  - `jsonschema` — validação do índice JSON
+
+### Sistema operacional (Debian/Ubuntu)
+
+```bash
+sudo apt install poppler-utils tesseract-ocr tesseract-ocr-por
+```
+
+- **poppler-utils**: necessário para o `pdf2image` converter páginas em imagens
+- **tesseract-ocr**: motor de OCR
+- **tesseract-ocr-por**: dicionário português para o Tesseract
+
+---
+
+## 2. Instalação
+
+```bash
+# Clonar ou copiar o projeto
+cd extrator_pje
+
+# Criar e ativar o ambiente virtual
+python3 -m venv .venv
+source .venv/bin/activate
+
+# Instalar dependências Python
+pip install PyMuPDF pdf2image pytesseract jsonschema
+
+# Instalar dependências de sistema (requer sudo)
+sudo apt install poppler-utils tesseract-ocr tesseract-ocr-por
+```
+
+Para verificar se tudo está correto:
+
+```bash
+python -c "import fitz, pdf2image, pytesseract, jsonschema; print('OK')"
+```
+
+---
+
+## 3. Uso via linha de comando
+
+### 3.1 Processamento de PDF
+
+O comando `main.py` executa o pipeline completo sobre um arquivo PDF do PJe. Ele identifica cada peça processual, extrai o texto (nativo ou por OCR) e grava os resultados em disco.
+
+```bash
+python main.py <caminho_do_pdf>
+```
+
+**Exemplo:**
+
+```bash
+python main.py /documentos/processo_1012192-07.2025.4.01.4300.pdf
+```
+
+**Saída esperada no terminal:**
+
+```
+INFO | main | Extrator PJE | Iniciando pipeline
+INFO | main | Arquivo: processo_1012192-07.2025.4.01.4300.pdf
+INFO | phase1_mapping | Fase 1 | TOC nativa utilizada — 16 peças identificadas
+INFO | phase2_segment | Fase 2 | Segmentação concluída — 16 peças processadas
+INFO | phase5_persist | Fase 5 | Concluída — gravados=16 | falhas=0
+INFO | phase0_index   | Fase 0 | Índice gravado — 16 peças
+INFO | main | Pipeline concluído em 0.24s
+```
+
+**Arquivos gerados:**
+
+```
+output/
+├── index.json          ← índice de metadados (veja seção 5)
+└── texts/
+    ├── 2201251940.txt  ← Petição inicial
+    ├── 2201252540.txt  ← Procuração
+    ├── 2220866253.txt  ← Contestação
+    └── ...             ← demais peças
+```
+
+> O pipeline é incremental: re-executar sobre o mesmo processo atualiza apenas
+> os arquivos afetados, preservando entradas já existentes no `index.json`.
+
+---
+
+### 3.2 Consulta de peças
+
+Após o processamento, use `cli.py` para consultar as peças sem precisar abrir
+arquivos manualmente. O índice em `output/index.json` é lido automaticamente.
+
+**Sintaxe geral:**
+
+```bash
+python cli.py [--indice CAMINHO] <comando> [opções]
+```
+
+---
+
+#### `listar` — exibe todas as peças do processo
+
+```bash
+python cli.py listar
+```
+
+Saída:
+
+```
+NUM             TIPO                                           PÁGS  DATA
+────────────────────────────────────────────────────────────────────────────────
+2201251940      Petição inicial                                 12p  31/07/2025 16:29
+2201252540      Procuração                                       1p  31/07/2025 16:29
+2201522793      Decisão                                          4p  01/08/2025 17:49
+2220866253      Contestação                                     13p  04/11/2025 19:17
+...
+Total: 16 peças
+```
+
+---
+
+#### `buscar` — filtra peças por tipo e/ou período
+
+```bash
+python cli.py buscar [--tipo TIPO] [--de DD/MM/AAAA] [--ate DD/MM/AAAA]
+```
+
+O filtro `--tipo` é **parcial e sem distinção de maiúsculas** — `"dec"` encontra
+`"Decisão"` e `"Decisão Interlocutória"`.
+
+**Exemplos:**
+
+```bash
+# Todas as decisões
+python cli.py buscar --tipo "Decisão"
+
+# Peças juntadas em agosto de 2025
+python cli.py buscar --de 01/08/2025 --ate 31/08/2025
+
+# Certidões em setembro ou outubro
+python cli.py buscar --tipo "Certidão" --de 01/09/2025 --ate 31/10/2025
+```
+
+---
+
+#### `obter` — exibe o texto completo de uma peça
+
+```bash
+python cli.py obter <num>
+```
+
+O `<num>` é o identificador numérico da peça, obtido com `listar` ou `buscar`.
+
+**Exemplo:**
+
+```bash
+python cli.py obter 2220866253
+```
+
+A saída é o texto extraído da peça, sanitizado e em UTF-8. Pode ser
+redirecionado para um arquivo:
+
+```bash
+python cli.py obter 2220866253 > contestacao.txt
+```
+
+---
+
+#### `chunkar` — exibe a peça dividida em fragmentos
+
+Útil para peças longas que precisam ser lidas em partes:
+
+```bash
+python cli.py chunkar <num> [--max-tokens N]
+```
+
+- `--max-tokens`: tamanho máximo de cada fragmento em tokens (padrão: `4096`)
+- A estimativa usa `1 token ≈ 4 caracteres`
+- A divisão respeita **fronteiras de parágrafo** para não cortar frases
+
+**Exemplo:**
+
+```bash
+python cli.py chunkar 2220866253 --max-tokens 2000
+```
+
+Saída:
+
+```
+Peça 2220866253 — 14 chunk(s) de até 2000 tokens
+
+────────────────────────────────────────────────────────────
+  Chunk 1/14  (7812 chars)
+
+ADVOCACIA-GERAL DA UNIÃO
+PROCURADORIA-GERAL DA UNIÃO
+...
+```
+
+---
+
+#### `--indice` — especificar um índice alternativo
+
+Por padrão, todos os comandos leem `output/index.json`. Para usar outro arquivo:
+
+```bash
+python cli.py --indice /outro/processo/output/index.json listar
+```
+
+---
+
+## 4. Uso via tools para agentes LLM
+
+### 4.1 Conceito
+
+O módulo `phase6_agent_api.py` expõe quatro funções de recuperação como
+**tools** no formato `tool_use` da API Anthropic. Isso permite que um agente
+LLM consulte o processo de forma autônoma, decidindo quais peças ler com base
+nos metadados antes de comprometer tokens com o texto completo.
+
+O fluxo típico de um agente de análise processual é:
+
+```
+1. listar_pecas()        → entende a estrutura do processo
+2. buscar_pecas()        → localiza as peças relevantes para a tarefa
+3. obter_peca(num)       → lê o texto de uma peça específica
+   ou
+   chunkar_peca(num)     → lê uma peça longa em fragmentos
+```
+
+> **Pré-requisito:** o PDF já deve ter sido processado via `main.py` e o
+> `output/index.json` deve existir antes de o agente ser iniciado.
+
+---
+
+### 4.2 Definições das tools
+
+#### `listar_pecas`
+
+Lista os metadados de todas as peças do processo. Não carrega nenhum texto.
+Use sempre como primeiro passo para o agente entender o que está disponível.
+
+| Campo de entrada | Tipo | Obrigatório | Descrição |
+|-----------------|------|-------------|-----------|
+| *(nenhum)* | — | — | Sem parâmetros |
+
+**Retorno:** array JSON com os metadados de cada peça (ver seção 5).
+
+---
+
+#### `obter_peca`
+
+Retorna o texto completo de uma peça pelo seu `num`.
+
+| Campo de entrada | Tipo | Obrigatório | Descrição |
+|-----------------|------|-------------|-----------|
+| `num` | string | sim | ID numérico da peça |
+
+**Retorno:** string com o texto extraído da peça.
+
+> Para peças acima de ~10 páginas, prefira `chunkar_peca` para não
+> comprometer a janela de contexto do modelo.
+
+---
+
+#### `chunkar_peca`
+
+Fragmenta o texto de uma peça em chunks menores, respeitando o limite
+de tokens configurado. Os chunks têm sobreposição para preservar
+continuidade de leitura.
+
+| Campo de entrada | Tipo | Obrigatório | Descrição |
+|-----------------|------|-------------|-----------|
+| `num` | string | sim | ID numérico da peça |
+| `max_tokens` | integer | não | Máximo de tokens por chunk (padrão: `4096`) |
+| `overlap_tokens` | integer | não | Sobreposição entre chunks (padrão: `128`) |
+
+**Retorno:** array JSON de objetos `{chunk_index, total_chunks, num, texto}`.
+
+---
+
+#### `buscar_pecas`
+
+Filtra peças por metadados sem carregar os textos. Ideal para o agente
+localizar rapidamente um tipo específico de peça antes de lê-la.
+
+| Campo de entrada | Tipo | Obrigatório | Descrição |
+|-----------------|------|-------------|-----------|
+| `tipo` | string | não | Filtro parcial no tipo da peça |
+| `data_inicio` | string | não | Data mínima no formato `DD/MM/AAAA` |
+| `data_fim` | string | não | Data máxima no formato `DD/MM/AAAA` |
+
+**Retorno:** array JSON com os metadados das peças que satisfazem os filtros.
+
+---
+
+### 4.3 Integrando ao agente
+
+Importe `TOOL_DEFINITIONS` e `despachar_tool` do módulo da Fase 6:
+
+```python
+from phases.phase6_agent_api import TOOL_DEFINITIONS, despachar_tool
+```
+
+- **`TOOL_DEFINITIONS`**: lista com os quatro schemas no formato exato
+  esperado pelo campo `tools` da API Anthropic. Passe diretamente na chamada.
+- **`despachar_tool(tool_name, tool_input, index_path)`**: recebe o nome e os
+  parâmetros de uma tool_use e retorna o resultado como string, pronto para
+  ser enviado no bloco `tool_result`.
+
+---
+
+### 4.4 Exemplo completo de loop de agente
+
+O exemplo abaixo demonstra um agente simples de análise processual usando
+o SDK da Anthropic (`anthropic`). O agente recebe uma pergunta jurídica e
+responde consultando as peças do processo de forma autônoma.
+
+```python
+import anthropic
+from pathlib import Path
+from phases.phase6_agent_api import TOOL_DEFINITIONS, despachar_tool
+
+# Caminho para o índice gerado pelo main.py
+INDEX_PATH = Path("output/index.json")
+
+client = anthropic.Anthropic()
+
+def analisar_processo(pergunta: str) -> str:
+    """
+    Executa um agente que responde perguntas sobre o processo
+    consultando as peças via tool_use.
+    """
+    mensagens = [{"role": "user", "content": pergunta}]
+
+    system = (
+        "Você é um assistente jurídico especializado. "
+        "Use as tools disponíveis para consultar as peças do processo "
+        "antes de responder. Comece sempre com listar_pecas para "
+        "entender a estrutura do processo."
+    )
+
+    while True:
+        resposta = client.messages.create(
+            model="claude-opus-4-6",
+            max_tokens=4096,
+            system=system,
+            tools=TOOL_DEFINITIONS,   # ← schemas da Fase 6
+            messages=mensagens,
+        )
+
+        # Agente concluiu — retornar resposta final
+        if resposta.stop_reason == "end_turn":
+            for bloco in resposta.content:
+                if hasattr(bloco, "text"):
+                    return bloco.text
+            break
+
+        # Agente quer usar uma tool
+        if resposta.stop_reason == "tool_use":
+            mensagens.append({"role": "assistant", "content": resposta.content})
+
+            resultados_tools = []
+            for bloco in resposta.content:
+                if bloco.type != "tool_use":
+                    continue
+
+                # Despachar a tool e obter o resultado
+                resultado = despachar_tool(
+                    tool_name=bloco.name,
+                    tool_input=bloco.input,
+                    index_path=INDEX_PATH,
+                )
+
+                resultados_tools.append({
+                    "type": "tool_result",
+                    "tool_use_id": bloco.id,
+                    "content": resultado,
+                })
+
+            mensagens.append({"role": "user", "content": resultados_tools})
+
+    return ""
+
+
+# Uso
+if __name__ == "__main__":
+    resposta = analisar_processo(
+        "Quais são os principais argumentos da contestação "
+        "apresentada pela União Federal?"
+    )
+    print(resposta)
+```
+
+**O que acontece internamente:**
+
+```
+Usuário → "Quais são os argumentos da contestação?"
+  ↓
+Agente chama: listar_pecas()
+  ← retorna índice com 16 peças
+  ↓
+Agente chama: buscar_pecas(tipo="Contestação")
+  ← retorna metadados da peça 2220866253
+  ↓
+Agente chama: chunkar_peca(num="2220866253", max_tokens=4096)
+  ← retorna 11 chunks do texto
+  ↓
+Agente sintetiza os argumentos e responde ao usuário
+```
+
+---
+
+## 5. Formato do índice JSON
+
+O arquivo `output/index.json` é o ponto de entrada para agentes e integrações.
+Ele é gerado ao final de cada execução do pipeline e atualizado incrementalmente.
+
+**Estrutura geral:**
+
+```json
+{
+  "schema_version": "1.0",
+  "processo": "1012192",
+  "titulo_doc": "PROCESSO: 1012192-07.2025.4.01.4300 - PROCEDIMENTO COMUM CÍVEL",
+  "autor": "PJe",
+  "assunto": "ADVOGADO: ...; AUTOR: ...",
+  "total_pecas": 16,
+  "pecas": [ ... ]
+}
+```
+
+**Schema de cada entrada em `pecas`:**
+
+```json
+{
+  "num": "2220866253",
+  "tipo": "Contestação",
+  "descricao": "P_CONTESTAÇÃO_2998398646 EM 04/11/2025 19:17:17",
+  "data": "04/11/2025 19:17",
+  "pagina_inicial": 35,
+  "pagina_final": 47,
+  "num_paginas": 13,
+  "metodo_identificacao": "toc",
+  "caminho_txt": "output/texts/2220866253.txt",
+  "processo": "1012192"
+}
+```
+
+| Campo | Tipo | Descrição |
+|-------|------|-----------|
+| `num` | string | ID único da peça no PJe |
+| `tipo` | string | Classificação da peça (ex: `"Decisão"`, `"Petição inicial"`) |
+| `descricao` | string | Descrição conforme registrada no TOC do PDF |
+| `data` | string \| null | Data e hora de juntada (`DD/MM/AAAA HH:MM`) |
+| `pagina_inicial` | integer | Primeira página da peça no PDF original (0-based) |
+| `pagina_final` | integer | Última página da peça no PDF original (0-based) |
+| `num_paginas` | integer | Número de páginas da peça |
+| `metodo_identificacao` | string | `"toc"` (bookmark nativo) ou `"varredura"` (regex de fallback) |
+| `caminho_txt` | string \| null | Caminho relativo ao arquivo `.txt` extraído |
+| `processo` | string \| null | Número do processo raiz |
+
+---
+
+## 6. Arquitetura e pipeline
+
+O sistema é organizado em **fases independentes** executadas sequencialmente
+pelo `main.py`. Cada fase tem entrada e saída bem definidas, pode ser testada
+isoladamente e registra seu progresso em log estruturado.
+
+```
+PDF do PJe
+    │
+    ▼
+┌─────────────────────────────────────────────────────────────────┐
+│  Fase 1 — Mapeamento                                            │
+│  Extrai a tabela de conteúdos (TOC) nativa do PJe ou,           │
+│  na ausência desta, faz varredura regex nas páginas.            │
+│  Saída: dict {num → metadados + intervalo de páginas}           │
+└────────────────────────────┬────────────────────────────────────┘
+                             │
+                             ▼
+┌─────────────────────────────────────────────────────────────────┐
+│  Fase 2 — Segmentação                                           │
+│  Itera (via gerador) sobre as peças, criando sub-PDFs em        │
+│  memória para cada uma. Nunca carrega o documento inteiro.      │
+│  Saída: gerador de (num, fitz.Document)                         │
+└────────────────────────────┬────────────────────────────────────┘
+                             │
+                             ▼
+┌─────────────────────────────────────────────────────────────────┐
+│  Fase 3 — Extração Nativa + Triagem                             │
+│  Tenta extrair o texto embutido de cada página.                 │
+│  Páginas com texto insuficiente ou corrompido são marcadas      │
+│  para OCR. Heurística configurável em config.py.                │
+│  Saída: {texto_nativo, paginas_ocr} por peça                    │
+└──────────────────┬──────────────────┬───────────────────────────┘
+                   │ páginas OK        │ páginas para OCR
+                   ▼                  ▼
+              texto nativo    ┌───────────────────┐
+                              │  Fase 4 — OCR     │
+                              │  pdf2image +       │
+                              │  pytesseract       │
+                              │  multiprocessing   │
+                              └────────┬──────────┘
+                                       │ texto OCR
+                                       ▼
+┌─────────────────────────────────────────────────────────────────┐
+│  Fase 5 — Sanitização e Persistência                            │
+│  Mescla texto nativo + OCR, aplica limpeza (cabeçalhos,         │
+│  hifenização, linhas em branco excessivas) e grava .txt         │
+│  em UTF-8. Falha em um arquivo não interrompe o lote.           │
+└────────────────────────────┬────────────────────────────────────┘
+                             │
+                             ▼
+┌─────────────────────────────────────────────────────────────────┐
+│  Fase 0 — Índice JSON                                           │
+│  Consolida metadados das fases anteriores em index.json.        │
+│  Inclui metadados do documento raiz (processo, autor,           │
+│  assunto). Atualização incremental.                             │
+└────────────────────────────┬────────────────────────────────────┘
+                             │
+                             ▼
+┌─────────────────────────────────────────────────────────────────┐
+│  Fase 6 — API para Agentes LLM                                  │
+│  Não faz parte do pipeline de extração — é uma camada de        │
+│  recuperação sobre os artefatos já gerados.                     │
+│  Expõe: listar_pecas, obter_peca, chunkar_peca, buscar_pecas    │
+│  com schemas tool_use prontos para a API Anthropic.             │
+└─────────────────────────────────────────────────────────────────┘
+```
+
+### Logging
+
+Todos os módulos usam o logger centralizado em `logger.py`. Cada execução
+gera um arquivo em `logs/extrator_pje_YYYYMMDD_HHMMSS.log` e exibe
+mensagens `INFO` e acima no terminal.
+
+| Nível | Uso |
+|-------|-----|
+| `DEBUG` | Detalhes de cada iteração (página, índice, regex) |
+| `INFO` | Progresso de fase: início, métricas, conclusão |
+| `WARNING` | Situações degradadas: página abaixo do limiar, campo null |
+| `ERROR` | Falhas tratadas: arquivo não gravado, OCR com timeout |
+| `CRITICAL` | Falhas fatais: PDF ilegível, nenhuma peça identificada |
+
+---
+
+## 7. Estrutura de arquivos
+
+```
+extrator_pje/
+├── main.py                  # Orquestrador do pipeline completo
+├── cli.py                   # Interface de linha de comando para consultas
+├── config.py                # Constantes e parâmetros configuráveis
+├── logger.py                # Configuração centralizada de logging
+│
+├── phases/
+│   ├── phase0_index.py      # Geração do índice JSON
+│   ├── phase1_mapping.py    # Mapeamento estrutural do PDF
+│   ├── phase2_segment.py    # Segmentação em sub-documentos
+│   ├── phase3_extract.py    # Extração nativa e triagem de qualidade
+│   ├── phase4_ocr.py        # OCR para páginas digitalizadas
+│   ├── phase5_persist.py    # Sanitização e gravação em .txt
+│   └── phase6_agent_api.py  # Tools e dispatcher para agentes LLM
+│
+├── utils/
+│   └── memory.py            # (reservado) helpers de gestão de memória
+│
+├── output/                  # Gerado automaticamente na primeira execução
+│   ├── index.json
+│   └── texts/
+│       └── *.txt
+│
+└── logs/                    # Gerado automaticamente na primeira execução
+    └── extrator_pje_*.log
+```
+
+---
+
+## 8. Configuração
+
+Todos os parâmetros ajustáveis ficam em `config.py`. Não é necessário editar
+os módulos de fase para calibrar o comportamento do sistema.
+
+| Parâmetro | Padrão | Descrição |
+|-----------|--------|-----------|
+| `TOC_SKIP_TITLES` | `{"cabeçalho", "índice", "capa"}` | Entradas do TOC ignoradas no mapeamento |
+| `MIN_ALPHANUM_CHARS` | `50` | Mínimo de caracteres alfanuméricos para aprovar extração nativa |
+| `MIN_LEGIBLE_RATIO` | `0.6` | Proporção mínima de texto legível em relação ao total da página |
+| `OCR_DPI` | `300` | Resolução de conversão PDF→imagem para o Tesseract |
+| `TESSERACT_LANG` | `"por"` | Idioma do Tesseract |
+| `OCR_TIMEOUT_SECONDS` | `60` | Timeout por página no OCR |
+| `DEFAULT_MAX_TOKENS` | `4096` | Tamanho padrão de chunk para `chunkar_peca` |
+| `DEFAULT_OVERLAP_TOKENS` | `128` | Sobreposição padrão entre chunks |
+
+> **Dica:** Em cartórios com digitalização de baixa qualidade, reduza
+> `MIN_ALPHANUM_CHARS` para `20` e `MIN_LEGIBLE_RATIO` para `0.4` para
+> evitar que o sistema tente OCR em páginas que já têm texto utilizável.
