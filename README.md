@@ -3,9 +3,12 @@
 Ferramenta Python para extração estruturada de peças processuais de documentos PDF exportados pelo sistema **PJe (Processo Judicial Eletrônico)**. Suporta documentos com camada de texto nativa e documentos digitalizados (OCR). Projetado para uso autônomo via linha de comando e como ferramenta nativa (`tool_use`) em sistemas de subagentes LLM.
 
 ```
-Entrada:  processo_judicial.pdf   (PDF exportado do PJe)
-Saída:    output/texts/*.txt      (uma peça por arquivo)
-          output/index.json       (índice de metadados para agentes)
+Entrada:  processo_judicial.pdf          (PDF exportado do PJe)
+Saída:    <pasta_base>/
+          └── <processo>_<timestamp>/
+              ├── index.json             (índice de metadados para agentes)
+              ├── texts/*.txt            (uma peça por arquivo)
+              └── logs/*.log             (log completo da extração)
 ```
 
 ---
@@ -101,23 +104,31 @@ python -c "import fitz, pdf2image, pytesseract, jsonschema; print('OK')"
 
 ### 3.1 Processamento de PDF
 
-O comando `main.py` executa o pipeline completo sobre um arquivo PDF do PJe. Ele identifica cada peça processual, extrai o texto (nativo ou por OCR) e grava os resultados em disco.
+O comando `main.py` executa o pipeline completo sobre um arquivo PDF do PJe.
+Para cada execução, uma subpasta isolada é criada automaticamente dentro da
+pasta base informada, nomeada com o número do processo e o timestamp.
+Isso garante que múltiplas extrações — do mesmo processo ou de processos
+diferentes — nunca se sobreponham.
 
 ```bash
-python main.py <caminho_do_pdf>
+python main.py <caminho_do_pdf> --output <pasta_base>
 ```
+
+- `--output` é opcional. Se omitido, a subpasta é criada no diretório de trabalho atual.
 
 **Exemplo:**
 
 ```bash
-python main.py /documentos/processo_1012192-07.2025.4.01.4300.pdf
+python main.py /documentos/processo_1012192-07.2025.4.01.4300.pdf --output /home/usuario/extrações
 ```
 
 **Saída esperada no terminal:**
 
 ```
 INFO | main | Extrator PJE | Iniciando pipeline
-INFO | main | Arquivo: processo_1012192-07.2025.4.01.4300.pdf
+INFO | main | Arquivo : processo_1012192-07.2025.4.01.4300.pdf
+INFO | main | Saída   : /home/usuario/extrações/1012192-07.2025.4.01.4300_20260328_120000
+INFO | main | Log     : extrator_pje_20260328_120000.log
 INFO | phase1_mapping | Fase 1 | TOC nativa utilizada — 16 peças identificadas
 INFO | phase2_segment | Fase 2 | Segmentação concluída — 16 peças processadas
 INFO | phase5_persist | Fase 5 | Concluída — gravados=16 | falhas=0
@@ -125,32 +136,36 @@ INFO | phase0_index   | Fase 0 | Índice gravado — 16 peças
 INFO | main | Pipeline concluído em 0.24s
 ```
 
-**Arquivos gerados:**
+**Estrutura gerada em `<pasta_base>/`:**
 
 ```
-output/
-├── index.json          ← índice de metadados (veja seção 5)
-└── texts/
-    ├── 2201251940.txt  ← Petição inicial
-    ├── 2201252540.txt  ← Procuração
-    ├── 2220866253.txt  ← Contestação
-    └── ...             ← demais peças
+extrações/
+└── 1012192-07.2025.4.01.4300_20260328_120000/
+    ├── index.json              ← índice de metadados (veja seção 5)
+    ├── texts/
+    │   ├── 2201251940.txt      ← Petição inicial
+    │   ├── 2201252540.txt      ← Procuração
+    │   ├── 2220866253.txt      ← Contestação
+    │   └── ...                 ← demais peças
+    └── logs/
+        └── extrator_pje_20260328_120000.log
 ```
 
-> O pipeline é incremental: re-executar sobre o mesmo processo atualiza apenas
-> os arquivos afetados, preservando entradas já existentes no `index.json`.
+> Cada execução cria sua própria subpasta com timestamp de segundos —
+> impossível haver colisão mesmo processando o mesmo PDF duas vezes.
 
 ---
 
 ### 3.2 Consulta de peças
 
 Após o processamento, use `cli.py` para consultar as peças sem precisar abrir
-arquivos manualmente. O índice em `output/index.json` é lido automaticamente.
+arquivos manualmente. O parâmetro `--indice` é **obrigatório** e deve apontar
+para o `index.json` dentro da subpasta gerada pelo `main.py`.
 
 **Sintaxe geral:**
 
 ```bash
-python cli.py [--indice CAMINHO] <comando> [opções]
+python cli.py --indice <caminho/index.json> <comando> [opções]
 ```
 
 ---
@@ -158,7 +173,7 @@ python cli.py [--indice CAMINHO] <comando> [opções]
 #### `listar` — exibe todas as peças do processo
 
 ```bash
-python cli.py listar
+python cli.py --indice /extrações/1012192_20260328/index.json listar
 ```
 
 Saída:
@@ -179,7 +194,7 @@ Total: 16 peças
 #### `buscar` — filtra peças por tipo e/ou período
 
 ```bash
-python cli.py buscar [--tipo TIPO] [--de DD/MM/AAAA] [--ate DD/MM/AAAA]
+python cli.py --indice <caminho/index.json> buscar [--tipo TIPO] [--de DD/MM/AAAA] [--ate DD/MM/AAAA]
 ```
 
 O filtro `--tipo` é **parcial e sem distinção de maiúsculas** — `"dec"` encontra
@@ -188,14 +203,16 @@ O filtro `--tipo` é **parcial e sem distinção de maiúsculas** — `"dec"` en
 **Exemplos:**
 
 ```bash
+IDX=/extrações/1012192_20260328/index.json
+
 # Todas as decisões
-python cli.py buscar --tipo "Decisão"
+python cli.py --indice $IDX buscar --tipo "Decisão"
 
 # Peças juntadas em agosto de 2025
-python cli.py buscar --de 01/08/2025 --ate 31/08/2025
+python cli.py --indice $IDX buscar --de 01/08/2025 --ate 31/08/2025
 
 # Certidões em setembro ou outubro
-python cli.py buscar --tipo "Certidão" --de 01/09/2025 --ate 31/10/2025
+python cli.py --indice $IDX buscar --tipo "Certidão" --de 01/09/2025 --ate 31/10/2025
 ```
 
 ---
@@ -203,7 +220,7 @@ python cli.py buscar --tipo "Certidão" --de 01/09/2025 --ate 31/10/2025
 #### `obter` — exibe o texto completo de uma peça
 
 ```bash
-python cli.py obter <num>
+python cli.py --indice <caminho/index.json> obter <num>
 ```
 
 O `<num>` é o identificador numérico da peça, obtido com `listar` ou `buscar`.
@@ -211,14 +228,14 @@ O `<num>` é o identificador numérico da peça, obtido com `listar` ou `buscar`
 **Exemplo:**
 
 ```bash
-python cli.py obter 2220866253
+python cli.py --indice $IDX obter 2220866253
 ```
 
 A saída é o texto extraído da peça, sanitizado e em UTF-8. Pode ser
 redirecionado para um arquivo:
 
 ```bash
-python cli.py obter 2220866253 > contestacao.txt
+python cli.py --indice $IDX obter 2220866253 > contestacao.txt
 ```
 
 ---
@@ -228,7 +245,7 @@ python cli.py obter 2220866253 > contestacao.txt
 Útil para peças longas que precisam ser lidas em partes:
 
 ```bash
-python cli.py chunkar <num> [--max-tokens N]
+python cli.py --indice <caminho/index.json> chunkar <num> [--max-tokens N]
 ```
 
 - `--max-tokens`: tamanho máximo de cada fragmento em tokens (padrão: `4096`)
@@ -238,7 +255,7 @@ python cli.py chunkar <num> [--max-tokens N]
 **Exemplo:**
 
 ```bash
-python cli.py chunkar 2220866253 --max-tokens 2000
+python cli.py --indice $IDX chunkar 2220866253 --max-tokens 2000
 ```
 
 Saída:
@@ -255,14 +272,6 @@ PROCURADORIA-GERAL DA UNIÃO
 ```
 
 ---
-
-#### `--indice` — especificar um índice alternativo
-
-Por padrão, todos os comandos leem `output/index.json`. Para usar outro arquivo:
-
-```bash
-python cli.py --indice /outro/processo/output/index.json listar
-```
 
 ---
 
@@ -286,7 +295,7 @@ O fluxo típico de um agente de análise processual é:
 ```
 
 > **Pré-requisito:** o PDF já deve ter sido processado via `main.py` e o
-> `output/index.json` deve existir antes de o agente ser iniciado.
+> `index.json` da subpasta de saída deve existir antes de o agente ser iniciado.
 
 ---
 
@@ -378,8 +387,8 @@ import anthropic
 from pathlib import Path
 from phases.phase6_agent_api import TOOL_DEFINITIONS, despachar_tool
 
-# Caminho para o índice gerado pelo main.py
-INDEX_PATH = Path("output/index.json")
+# Caminho para o index.json da subpasta gerada pelo main.py
+INDEX_PATH = Path("/home/usuario/extrações/1012192_20260328_120000/index.json")
 
 client = anthropic.Anthropic()
 
@@ -470,8 +479,8 @@ Agente sintetiza os argumentos e responde ao usuário
 
 ## 5. Formato do índice JSON
 
-O arquivo `output/index.json` é o ponto de entrada para agentes e integrações.
-Ele é gerado ao final de cada execução do pipeline e atualizado incrementalmente.
+O arquivo `index.json` fica na raiz da subpasta de saída de cada extração.
+É o ponto de entrada para agentes e integrações, gerado ao final do pipeline.
 
 **Estrutura geral:**
 
@@ -499,7 +508,7 @@ Ele é gerado ao final de cada execução do pipeline e atualizado incrementalme
   "pagina_final": 47,
   "num_paginas": 13,
   "metodo_identificacao": "toc",
-  "caminho_txt": "output/texts/2220866253.txt",
+  "caminho_txt": "texts/2220866253.txt",
   "processo": "1012192"
 }
 ```
@@ -590,8 +599,9 @@ PDF do PJe
 ### Logging
 
 Todos os módulos usam o logger centralizado em `logger.py`. Cada execução
-gera um arquivo em `logs/extrator_pje_YYYYMMDD_HHMMSS.log` e exibe
-mensagens `INFO` e acima no terminal.
+gera um arquivo em `<subpasta_saída>/logs/extrator_pje_YYYYMMDD_HHMMSS.log`
+e exibe mensagens `INFO` e acima no terminal. O log fica junto aos resultados,
+facilitando auditoria e diagnóstico posterior.
 
 | Nível | Uso |
 |-------|-----|
@@ -605,13 +615,14 @@ mensagens `INFO` e acima no terminal.
 
 ## 7. Estrutura de arquivos
 
+**Código-fonte** (pasta do projeto — não acumula saídas):
+
 ```
 extrator_pje/
 ├── main.py                  # Orquestrador do pipeline completo
 ├── cli.py                   # Interface de linha de comando para consultas
 ├── config.py                # Constantes e parâmetros configuráveis
 ├── logger.py                # Configuração centralizada de logging
-│
 ├── phases/
 │   ├── phase0_index.py      # Geração do índice JSON
 │   ├── phase1_mapping.py    # Mapeamento estrutural do PDF
@@ -620,17 +631,20 @@ extrator_pje/
 │   ├── phase4_ocr.py        # OCR para páginas digitalizadas
 │   ├── phase5_persist.py    # Sanitização e gravação em .txt
 │   └── phase6_agent_api.py  # Tools e dispatcher para agentes LLM
-│
-├── utils/
-│   └── memory.py            # (reservado) helpers de gestão de memória
-│
-├── output/                  # Gerado automaticamente na primeira execução
-│   ├── index.json
-│   └── texts/
-│       └── *.txt
-│
-└── logs/                    # Gerado automaticamente na primeira execução
-    └── extrator_pje_*.log
+└── utils/
+    └── memory.py            # (reservado) helpers de gestão de memória
+```
+
+**Saída gerada** (fora do projeto, em `--output <pasta_base>`):
+
+```
+<pasta_base>/
+└── <processo>_<YYYYMMDD_HHMMSS>/   ← subpasta isolada por extração
+    ├── index.json                   ← índice de metadados
+    ├── texts/
+    │   └── <num>.txt ...            ← uma peça por arquivo
+    └── logs/
+        └── extrator_pje_*.log       ← log completo da execução
 ```
 
 ---
