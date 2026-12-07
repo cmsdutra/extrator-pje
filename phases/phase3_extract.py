@@ -42,41 +42,12 @@ from config import (
     MIN_USEFUL_WORDS,
 )
 from logger import get_logger
+from utils.ruido_pje import remover_ruido_pje
 
 log = get_logger(__name__)
 
 _alphanum_re = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9]")
 _word_re = re.compile(r"[A-Za-zÀ-ÖØ-öø-ÿ0-9]{2,}")
-_noise_line_patterns = (
-    re.compile(r"^\s*Documento\s+id\s+\d+\s*[-–]\s*.+$", re.IGNORECASE),
-    re.compile(r"^\s*Num\.\s*\d+\s*[-–]\s*P[aá]g\.\s*\d+", re.IGNORECASE),
-    re.compile(r"^\s*Assinado eletronicamente por:", re.IGNORECASE),
-    re.compile(r"^\s*N[úu]mero do documento:", re.IGNORECASE),
-    re.compile(r"https?://", re.IGNORECASE),
-    re.compile(r"supersapiens\.agu\.gov\.br", re.IGNORECASE),
-    re.compile(r"pje\d*g?\.trf\d+\.jus\.br", re.IGNORECASE),
-    re.compile(r"^\s*\d{2}/\d{2}/\d{4},\s*\d{2}:\d{2}", re.IGNORECASE),
-    # Carimbos de sistemas externos (ex.: SGD/SES-TO) sobre página escaneada.
-    re.compile(r"^\s*P[ÁA]GINA\s+\d+\s*$", re.IGNORECASE),
-    re.compile(r"^\s*ASSINADO POR LOGIN E SENHA", re.IGNORECASE),
-    re.compile(r"^\s*EXISTEM MAIS \d+ SIGNAT[ÁA]RIOS", re.IGNORECASE),
-    re.compile(r"^\s*Verifique a autenticidade deste documento", re.IGNORECASE),
-)
-
-
-def _remover_ruido_pje(texto: str) -> str:
-    """Remove linhas que normalmente são cabeçalho/rodapé, não conteúdo da peça."""
-    linhas_uteis = []
-    for linha in (texto or "").splitlines():
-        stripped = linha.strip()
-        if not stripped:
-            continue
-        if any(pattern.search(stripped) for pattern in _noise_line_patterns):
-            continue
-        linhas_uteis.append(stripped)
-    return "\n".join(linhas_uteis)
-
-
 def _image_coverage(page: fitz.Page) -> float:
     """
     Estima quanto da página é ocupado por imagens.
@@ -141,7 +112,7 @@ def _avaliar_pagina(texto: str, page: fitz.Page, forcar_ocr: bool = False) -> di
     total = len(texto)
     alfanum = len(_alphanum_re.findall(texto))
     ratio = alfanum / total if total else 0.0
-    texto_util = _remover_ruido_pje(texto)
+    texto_util = remover_ruido_pje(texto)
     alfanum_util = len(_alphanum_re.findall(texto_util))
     palavras_uteis = len(_word_re.findall(texto_util))
     cobertura_imagem = _image_coverage(page)
@@ -165,8 +136,8 @@ def _avaliar_pagina(texto: str, page: fitz.Page, forcar_ocr: bool = False) -> di
     # Página sem objeto gráfico algum: o que o PyMuPDF extraiu é tudo o que
     # existe. Mandar para OCR só trocaria texto correto por marcador de erro
     # (caso típico: certidão curta, folha de rosto, página de assinatura).
-    # Exceção: `forcar_ocr` — aí sabe-se, por evidência de documento inteiro,
-    # que o texto nativo não é
+    # Exceção: `forcar_ocr` — aí sabe-se, por evidência de documento inteiro
+    # (Fase 1 só achou peças via varredura OCR), que o texto nativo não é
     # confiável mesmo quando estatisticamente parece bom, e o Tesseract lê o
     # glifo renderizado, não o mapeamento da fonte, então OCR ainda ajuda
     # mesmo sem imagem/vetor na página.
@@ -216,9 +187,10 @@ def extrair_peca(
     pagina_inicial : página inicial absoluta, 0-based
     pagina_final   : página final absoluta, 0-based. Se None, usa o fim do doc.
     forcar_ocr     : quando True, toda página é reprovada para OCR independente
-                     das estatísticas de texto nativo. Reservado para quando
-                     houver evidência, para o documento inteiro, de que a
-                     fonte tem encoding corrompido
+                     das estatísticas de texto nativo. Usado quando a Fase 1
+                     só identificou peças via varredura OCR (`metodo_identificacao
+                     == "varredura_ocr"`): nesse caso já há evidência, para o
+                     documento inteiro, de que a fonte tem encoding corrompido
                      — o texto nativo pode ter volume/estatística normais
                      (é uma substituição de caractere consistente, não ruído
                      aleatório) e ainda assim ser ilegível, então os critérios

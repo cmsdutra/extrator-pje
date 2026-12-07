@@ -63,6 +63,24 @@ Diferenças em relação ao cofre:
 
 ## Fase 3 — OCR robusto (versão enxuta do `chaos.pdf`)
 
+✅ Concluída em 2026-12-07. Pacote local `ocr/` (`tesseract`, `qualidade`,
+`orientacao`, `motor`), sem `cache` nem `chaos.nucleo`. Validada com página
+escaneada, página girada 90° (OSD → 270°), foto sem texto, documento sem
+cabeçalho no texto nativo (varredura OCR + OCR forçado) e máquina sem
+Tesseract (páginas pendentes com PNG, sem quebrar).
+
+Diferenças em relação ao cofre:
+
+- **Avaliação do OCR sobre o texto útil** (`limpar=remover_ruido_pje`) e
+  **desistência por pouco texto útil** (`MIN_ALFANUM_DESISTENCIA = 15`). No
+  cofre, uma foto com o cabeçalho/rodapé do PJe impresso tinha confiança alta
+  (o Tesseract lê o cabeçalho com nitidez) e nunca desistia: 27 tentativas,
+  ~29 s por página. Aqui: 3 tentativas, ~8 s. Vale levar ao cofre.
+- Filtro de ruído do PJe movido para `utils/ruido_pje.py` (Fases 3 e 4).
+- `timeout` repassado da config a cada execução do Tesseract.
+- `requirements.txt` criado (PyMuPDF, Pillow); `jsonschema`, `pdf2image`,
+  `pytesseract` e `poppler-utils` saíram dos requisitos (nenhum era mais usado).
+
 | # | Mudança | Observação |
 |---|---------|------------|
 | 3.1 | **Cascata de OCR:** DPI × pré-processamento × `psm`, com avaliação por volume, legibilidade e confiança média do Tesseract. | Trazer `tesseract`, `qualidade`, `orientacao`, `ocr` para `ocr/` local, sem `cache` nem `chaos.nucleo` |
@@ -82,8 +100,6 @@ Diferenças em relação ao cofre:
   cofre): duas execuções do mesmo processo no mesmo segundo usam a mesma
   `<processo>_<YYYYMMDD_HHMMSS>/` e o mesmo arquivo de log. Acrescentar sufixo
   quando a pasta já existir.
-- **`requirements.txt`:** o README fala em instalação via `pip`, mas o
-  repositório não tem arquivo de dependências.
 
 ## Fora do escopo
 

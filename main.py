@@ -168,6 +168,19 @@ def _executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = No
             "Nenhuma peça identificada na Fase 1 (o PDF é uma exportação do PJe?)."
         )
 
+    # Documento só mapeado via varredura OCR (texto nativo não achou nenhum
+    # cabeçalho) → fonte com encoding corrompido no PDF inteiro. Força OCR em
+    # toda página na Fase 3, sem depender de estatística por página (ver
+    # forcar_ocr em phase3_extract.extrair_peca).
+    forcar_ocr = any(
+        peca.get("metodo_identificacao") == "varredura_ocr" for peca in pecas_meta.values()
+    )
+    if forcar_ocr:
+        log.warning(
+            "Fase 1 | Peças mapeadas via OCR de cabeçalho — texto nativo do "
+            "documento não é confiável, Fase 3 forçará OCR em todas as páginas"
+        )
+
     # ── Fases 3, 4, 5: pipeline por peça e intervalo de páginas ──
     # O PDF é aberto uma única vez; cada peça é um intervalo de páginas dele.
     diagnosticos_ocr = {}
@@ -178,10 +191,12 @@ def _executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = No
         for peca in sorted(pecas_meta.values(), key=lambda p: p["pagina_inicial"]):
             num = peca["num"]
             pagina_inicial = peca["pagina_inicial"]
-            res3 = extrair_peca(num, doc, pagina_inicial, peca["pagina_final"])
+            res3 = extrair_peca(
+                num, doc, pagina_inicial, peca["pagina_final"], forcar_ocr=forcar_ocr
+            )
 
             texto_ocr, diagnostico, textos_ocr_por_pagina = processar_peca_ocr(
-                num, doc, res3["paginas_ocr"], pagina_inicial_absoluta=pagina_inicial
+                num, pdf_path, res3["paginas_ocr"], pagina_inicial_absoluta=pagina_inicial
             )
             if res3["paginas_ocr"]:
                 ocr_raw_dir.mkdir(parents=True, exist_ok=True)

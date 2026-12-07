@@ -15,6 +15,9 @@ Estratégia:
   2. Se não houver TOC (ou nenhuma entrada com NUM resolvido), faz varredura
      textual em todas as páginas buscando o mesmo padrão de cabeçalho
      (fallback total, metodo="varredura").
+  3. Se a varredura nativa não achar nada, repete a busca por OCR na faixa de
+     cabeçalho de cada página (metodo="varredura_ocr"). Cobre PDF com fonte de
+     encoding corrompido: o texto nativo existe, mas não corresponde aos glifos.
 
 Páginas armazenadas em índice 0-based (padrão PyMuPDF).
 """
@@ -211,6 +214,86 @@ def _mapear_por_varredura(doc: fitz.Document) -> dict:
 
 
 # ---------------------------------------------------------------------------
+# Estratégia 3: Varredura de cabeçalho via OCR (fallback do fallback)
+# ---------------------------------------------------------------------------
+
+def _mapear_por_ocr(doc: fitz.Document) -> dict:
+    """
+    Último recurso, usado quando a varredura por texto nativo (Estratégia 2)
+    não encontra nenhuma peça. Cobre o caso de PDF com fonte de encoding
+    corrompido: o texto nativo existe (page.get_text não retorna vazio) mas
+    os caracteres não correspondem aos glifos renderizados, então o regex de
+    cabeçalho nunca casa — mesmo a página sendo visualmente legível.
+
+    OCRiza apenas a faixa de cabeçalho (mesmo recorte da Estratégia 2) de
+    cada página em busca do padrão "Documento id XXXX". Mais lento que texto
+    nativo, por isso só roda quando a Estratégia 2 já falhou por completo.
+    """
+    import io
+
+    from PIL import Image
+
+    from config import OCR_TIMEOUT_SECONDS, TESSERACT_LANG
+    from ocr import tesseract
+
+    log.warning(
+        "Varredura nativa não encontrou peças — tentando varredura de "
+        "cabeçalho via OCR (possível fonte com encoding corrompido)"
+    )
+    try:
+        tesseract.exigir(TESSERACT_LANG)
+    except tesseract.TesseractIndisponivel as exc:
+        log.error("Varredura OCR impossível: %s", exc)
+        return {}
+
+    total_paginas = len(doc)
+    ocorrencias = {}
+    dpi = 200
+    zoom = dpi / 72
+    matrix = fitz.Matrix(zoom, zoom)
+
+    for idx in range(total_paginas):
+        page = doc[idx]
+        clip = fitz.Rect(0, 0, page.rect.width, 80)
+        try:
+            pix = page.get_pixmap(matrix=matrix, clip=clip, alpha=False)
+            imagem = Image.open(io.BytesIO(pix.tobytes("png")))
+            # Faixa de cabeçalho: sem detecção de orientação (pouco texto para o OSD).
+            texto = tesseract.ler(imagem, TESSERACT_LANG, 6, OCR_TIMEOUT_SECONDS).texto
+        except Exception as exc:
+            log.debug("Varredura OCR: falhou na página %d — %s", idx, exc)
+            continue
+
+        m = _header_re.search(texto)
+        if m:
+            num = m.group("num")
+            if num not in ocorrencias:
+                ocorrencias[num] = idx
+                log.debug("Varredura OCR: encontrou NUM=%s na página %d", num, idx)
+
+    if not ocorrencias:
+        log.error("Varredura OCR: nenhuma peça identificada no documento.")
+        return {}
+
+    ordenado = sorted(ocorrencias.items(), key=lambda x: x[1])
+    resultado = {}
+
+    for i, (num, pag_ini) in enumerate(ordenado):
+        pag_fim = ordenado[i + 1][1] - 1 if i + 1 < len(ordenado) else total_paginas - 1
+        resultado[num] = _peca(
+            num=num,
+            tipo="Desconhecido",
+            descricao="Identificado por varredura OCR (texto nativo corrompido)",
+            data=None,
+            pagina_inicial=pag_ini,
+            pagina_final=pag_fim,
+            metodo="varredura_ocr",
+        )
+
+    return resultado
+
+
+# ---------------------------------------------------------------------------
 # Ponto de entrada da fase
 # ---------------------------------------------------------------------------
 
@@ -246,10 +329,15 @@ def executar(pdf_path: str | Path) -> dict:
             "Fase 1 | TOC nativa utilizada — %d peças identificadas", len(resultado)
         )
     else:
-        # Tentativa 2: varredura de cabeçalho
+        # Tentativa 2: varredura de cabeçalho (texto nativo)
         log.warning("Fase 1 | TOC indisponível — usando varredura de cabeçalho")
         resultado = _mapear_por_varredura(doc)
         metodo_geral = "varredura"
+
+        # Tentativa 3: varredura de cabeçalho via OCR (fonte corrompida)
+        if not resultado:
+            resultado = _mapear_por_ocr(doc)
+            metodo_geral = "varredura_ocr"
 
     doc.close()
 

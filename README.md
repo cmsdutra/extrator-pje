@@ -58,21 +58,23 @@ GNU General Public License for more details.
 
 ### Python
 - Python 3.10 ou superior
-- Bibliotecas (instaladas automaticamente via `pip`):
-  - `PyMuPDF >= 1.23` — leitura e manipulação de PDF
-  - `pdf2image >= 1.16` — conversão PDF → imagem para OCR
-  - `pytesseract >= 0.3` — interface Python para o Tesseract OCR
-  - `jsonschema` — validação do índice JSON
+- Bibliotecas (em `requirements.txt`):
+  - `PyMuPDF >= 1.24` — leitura, manipulação e renderização de PDF
+  - `Pillow >= 10` — pré-processamento das imagens para OCR
 
 ### Sistema operacional (Debian/Ubuntu)
 
 ```bash
-sudo apt install poppler-utils tesseract-ocr tesseract-ocr-por
+sudo apt install tesseract-ocr tesseract-ocr-por tesseract-ocr-osd
 ```
 
-- **poppler-utils**: necessário para o `pdf2image` converter páginas em imagens
-- **tesseract-ocr**: motor de OCR
+- **tesseract-ocr**: motor de OCR, chamado direto pelo pacote `ocr/`
 - **tesseract-ocr-por**: dicionário português para o Tesseract
+- **tesseract-ocr-osd**: detecção de orientação, para endireitar páginas
+  escaneadas de lado (sem ele, a orientação é testada nos 4 ângulos, mais devagar)
+
+Sem o Tesseract, o pipeline roda do mesmo jeito: as páginas que precisariam
+de OCR ficam pendentes, com a imagem em `vision_pending/`.
 
 ---
 
@@ -87,16 +89,17 @@ python3 -m venv .venv
 source .venv/bin/activate
 
 # Instalar dependências Python
-pip install PyMuPDF pdf2image pytesseract jsonschema
+pip install -r requirements.txt
 
 # Instalar dependências de sistema (requer sudo)
-sudo apt install poppler-utils tesseract-ocr tesseract-ocr-por
+sudo apt install tesseract-ocr tesseract-ocr-por tesseract-ocr-osd
 ```
 
 Para verificar se tudo está correto:
 
 ```bash
-python -c "import fitz, pdf2image, pytesseract, jsonschema; print('OK')"
+python -c "import pymupdf, PIL; print('OK')"
+tesseract --list-langs   # deve listar "por" e "osd"
 ```
 
 ---
@@ -577,7 +580,7 @@ O arquivo `index.json` fica na raiz da subpasta de saída de cada extração.
 | `pagina_inicial` | integer | Primeira página da peça no PDF original (0-based) |
 | `pagina_final` | integer | Última página da peça no PDF original (0-based) |
 | `num_paginas` | integer | Número de páginas da peça |
-| `metodo_identificacao` | string | `"toc"` (bookmark no formato `Tipo \| Descrição \| NUM \| data`), `"toc_titulo_simples"` (bookmark só com título; NUM lido do cabeçalho da página) ou `"varredura"` (regex de fallback) |
+| `metodo_identificacao` | string | `"toc"` (bookmark no formato `Tipo \| Descrição \| NUM \| data`), `"toc_titulo_simples"` (bookmark só com título; NUM lido do cabeçalho da página), `"varredura"` (regex de fallback) ou `"varredura_ocr"` (cabeçalho lido por OCR; o documento inteiro passa por OCR) |
 | `caminho_txt` | string \| null | Caminho relativo ao arquivo `.txt` extraído, sempre com `/` |
 | `processo` | string \| null | Número do processo raiz no formato CNJ |
 
@@ -597,7 +600,8 @@ PDF do PJe
 │  Fase 1 — Mapeamento                                            │
 │  Extrai a tabela de conteúdos (TOC) nativa do PJe — bookmarks   │
 │  ricos ou só-título — ou, na ausência desta, faz varredura      │
-│  regex nas páginas.                                             │
+│  regex nas páginas (no texto nativo e, se nada achar, por OCR   │
+│  da faixa de cabeçalho).                                        │
 │  Saída: dict {num → metadados + intervalo de páginas}           │
 └────────────────────────────┬────────────────────────────────────┘
                              │
@@ -614,9 +618,9 @@ PDF do PJe
                    ▼                  ▼
               texto nativo    ┌──────────────────────────────┐
                               │  Fase 4 — OCR                │
-                              │  pdf2image + pytesseract     │
-                              │  (multiprocessing) e         │
-                              │  autochecagem por página;    │
+                              │  pacote ocr/: orientação,    │
+                              │  cascata DPI × pré-proc. ×   │
+                              │  psm, nota de confiança;     │
                               │  pendentes → vision_pending/ │
                               └────────┬─────────────────────┘
                                        │ texto OCR por página
@@ -676,6 +680,12 @@ extrator-pje/
 ├── config.py                # Constantes e parâmetros configuráveis
 ├── logger.py                # Configuração centralizada de logging
 ├── verificar_textos.py      # Verificação de legibilidade por página
+├── requirements.txt         # Dependências Python
+├── ocr/                     # OCR: Tesseract, orientação, cascata, qualidade
+│   ├── tesseract.py
+│   ├── orientacao.py
+│   ├── motor.py
+│   └── qualidade.py
 ├── docs/
 │   └── plano-atualizacao.md # Plano de atualização a partir do cofre
 ├── phases/
@@ -686,7 +696,8 @@ extrator-pje/
 │   ├── phase4_ocr.py        # OCR para páginas digitalizadas
 │   ├── phase5_persist.py    # Sanitização e gravação em .txt
 │   └── phase6_agent_api.py  # Tools e dispatcher para agentes LLM
-└── utils/                   # (reservado) utilitários
+└── utils/
+    └── ruido_pje.py         # Cabeçalhos/rodapés do PJe (triagem e OCR)
 ```
 
 **Saída gerada** (fora do projeto, em `--output <pasta_base>`):
@@ -719,9 +730,11 @@ os módulos de fase para calibrar o comportamento do sistema.
 | `MIN_USEFUL_ALPHANUM_CHARS` | `120` | Mínimo de caracteres úteis, sem cabeçalhos/rodapés, para texto nativo sólido |
 | `MIN_USEFUL_WORDS` | `20` | Mínimo de palavras úteis para texto nativo sólido |
 | `MIN_IMAGE_COVERAGE_FOR_OCR` | `0.25` | Fração da página coberta por imagem a partir da qual pouco texto indica página escaneada |
-| `OCR_DPI` | `300` | Resolução de conversão PDF→imagem para o Tesseract |
+| `OCR_RETRY_DPI_VALUES` | `(300, 400, 250)` | Resoluções testadas na cascata de OCR, em ordem |
+| `OCR_PREPROCESSING_MODES` | `("original", "grayscale_autocontrast", "binary")` | Pré-processamentos testados em cada resolução |
+| `OCR_TESSERACT_PSM_VALUES` | `(6, 3, 11)` | Modos de segmentação do Tesseract testados |
 | `TESSERACT_LANG` | `"por"` | Idioma do Tesseract |
-| `OCR_TIMEOUT_SECONDS` | `60` | Timeout por página no OCR |
+| `OCR_TIMEOUT_SECONDS` | `60` | Timeout por execução do Tesseract |
 | `VERIF_MIN_CHARS_UTEIS` | `80` | Abaixo disto, página de OCR é tratada como vazia na verificação |
 | `VERIF_MIN_RATIO_LEXICAL` | `0.30` | Proporção mínima de palavras plausíveis (≥ 4 letras, com vogal) |
 | `VERIF_MIN_RATIO_STOPWORDS` | `0.02` | Proporção mínima de palavras funcionais do português |

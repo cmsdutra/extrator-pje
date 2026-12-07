@@ -44,12 +44,17 @@ MIN_USEFUL_WORDS = 20
 # deve ser tratada como falso positivo de extração nativa e enviada para OCR.
 MIN_IMAGE_COVERAGE_FOR_OCR = 0.25
 
-# --- Fase 4: OCR ---
-# Resolução DPI para conversão PDF→imagem antes do Tesseract
-OCR_DPI = 300
-# Idioma do Tesseract
+# --- Fase 4: OCR (pacote local ocr/) ---
+# Cascata = DPI × pré-processamento × psm, nesta ordem. A primeira estratégia
+# aprovada vence. Os critérios de aprovação (volume, legibilidade, confiança
+# média do Tesseract) e a desistência antecipada ficam em ocr/qualidade.py e
+# ocr/motor.py, calibrados com PDFs reais.
+OCR_RETRY_DPI_VALUES = (300, 400, 250)
+OCR_PREPROCESSING_MODES = ("original", "grayscale_autocontrast", "binary")
+OCR_TESSERACT_PSM_VALUES = (6, 3, 11)
+# Idioma do Tesseract (a detecção de orientação usa também o idioma "osd")
 TESSERACT_LANG = "por"
-# Timeout por página em segundos
+# Timeout por execução do Tesseract, em segundos
 OCR_TIMEOUT_SECONDS = 60
 
 # --- Verificação pós-extração (verificar_textos.py) ---
