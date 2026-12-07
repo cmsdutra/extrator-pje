@@ -37,6 +37,11 @@ sys.path.insert(0, str(RAIZ))
 from versao import VERSAO  # noqa: E402
 
 
+if hasattr(sys.stdout, "reconfigure"):  # log do CI no Windows (cp1252)
+    sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+
+
 def passo(texto: str) -> None:
     print(f"\n== {texto}", flush=True)
 
@@ -96,6 +101,8 @@ def copiar_tesseract(origem: Path, pacote: Path, tessdata_extra: list[Path]) -> 
             break
     tamanho = sum(p.stat().st_size for p in destino.rglob("*") if p.is_file()) / 1e6
     print(f"Tesseract copiado de {origem} ({tamanho:.0f} MB, idiomas: {', '.join(IDIOMAS)})")
+    maiores = sorted((p for p in destino.rglob("*") if p.is_file()), key=lambda p: -p.stat().st_size)[:8]
+    print("  maiores: " + ", ".join(f"{p.name} {p.stat().st_size / 1e6:.0f} MB" for p in maiores))
 
 
 def licencas(pacote: Path) -> None:

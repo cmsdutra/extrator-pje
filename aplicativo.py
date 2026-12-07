@@ -249,6 +249,18 @@ def diagnostico() -> int:
 # --- principal -----------------------------------------------------------------
 
 
+def _saida_utf8() -> None:
+    """Saída redirecionada (pipe, arquivo) em UTF-8, também no Windows.
+
+    No terminal o Python já escreve Unicode; redirecionado, o Windows usaria a
+    página de código (cp1252), que não tem todos os caracteres dos nomes de
+    peças e quebraria o programa.
+    """
+    for fluxo in (sys.stdout, sys.stderr):
+        if fluxo is not None and hasattr(fluxo, "reconfigure") and not fluxo.isatty():
+            fluxo.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="Extrator PJe", description="Interface do Extrator PJe")
     ap.add_argument("--diagnostico", action="store_true", help="confere a instalação e sai")
@@ -258,6 +270,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
 
     arquivo_log = _log_em_arquivo()
+    _saida_utf8()
     if args.diagnostico:
         return diagnostico()
 
