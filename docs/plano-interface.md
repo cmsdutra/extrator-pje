@@ -15,7 +15,8 @@ O motor (pipeline, `cli.py`, tools para agentes) continua igual e utilizável
 sem a interface.
 
 Opcionalmente (Fase 6), as páginas pendentes podem ser lidas por um modelo de
-IA com visão, com provedor configurável pelo usuário e desligado por padrão.
+IA com visão de qualquer provedor (OpenAI, Gemini, Claude, Mistral, OpenRouter,
+servidor local...), configurado pelo usuário e desligado por padrão.
 
 ## Decisões
 
@@ -151,7 +152,7 @@ Reservada para o que aparecer no uso real (mensagens, desempenho, telas).
 Hoje nenhuma fase lê imagem com IA: as páginas que o OCR não resolve ficam
 pendentes para transcrição manual (Fase 3) ou para um agente acionado à parte.
 Esta fase acrescenta a leitura automática dessas páginas por um modelo com
-visão, **desligada por padrão**. Pode ser feita depois da Fase 3 (usa a mesma
+visão **de qualquer provedor**, **desligada por padrão**. Pode ser feita depois da Fase 3 (usa a mesma
 tela de revisão) e antes ou depois do empacotamento.
 
 **Princípio:** ligar é decisão explícita de quem usa. A imagem da página
@@ -159,18 +160,51 @@ tela de revisão) e antes ou depois do empacotamento.
 configuração diz isso com todas as letras, e a primeira leitura pede
 confirmação. Com provedor local, nada sai da máquina.
 
-**Provedores configuráveis** (tela de Configurações → "Leitura por visão"):
+**Qualquer provedor, por perfis.** A pessoa cadastra um ou mais *perfis* de
+leitura (tela de Configurações → "Leitura por visão") e escolhe qual usar. Um
+perfil é: nome, **formato da API**, endereço (`base_url`), modelo, credencial,
+cabeçalhos extras e parâmetros extras. O código não fica preso a uma empresa:
+cada formato de API é um adaptador pequeno, e quase todo provedor fala um dos
+três formatos abaixo.
 
-| Provedor | Como chama | Observação |
-|----------|------------|------------|
-| Anthropic (Claude) | SDK oficial `anthropic`, Messages API com bloco `image` em base64 (`media_type: image/png`) seguido do pedido de transcrição | Modelo padrão `claude-opus-5-5`, editável (ex.: `claude-sonnet-5-5`, mais barato). Thinking não pode ser desligado no Opus 5.5: controlar com `output_config.effort` explícito (padrão do modelo é `medium`; configurável). Tratar `stop_reason == "refusal"` (página fica pendente com o motivo); fallback de recusa do servidor ligado por padrão (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`). Credencial: chave de API informada na tela ou variável `ANTHROPIC_API_KEY`. |
-| Compatível com OpenAI | Endpoint `/chat/completions` com imagem em `data:` URL, em `base_url` configurável | Cobre OpenAI e servidores locais que imitam essa API (Ollama, LM Studio, vLLM). Com servidor local, nada sai da máquina. |
-| Nenhum (padrão) | — | Fase desligada; revisão manual. |
+| Formato da API | Provedores que cobre | Como a imagem vai |
+|----------------|----------------------|-------------------|
+| **Compatível com OpenAI** (`/chat/completions`) | OpenAI, Azure OpenAI, Google Gemini (endpoint de compatibilidade), Mistral, Groq, OpenRouter (dá acesso a centenas de modelos, inclusive Claude e Gemini), servidores locais (Ollama, LM Studio, vLLM, llama.cpp) | `image_url` com `data:image/png;base64,...` |
+| **Anthropic** (Messages API) | Claude, direto ou por gateways que repassam essa API | bloco `image` em base64 (`media_type: image/png`) |
+| **Gemini nativo** (`generateContent`) | Google AI Studio / Vertex, quando o endpoint de compatibilidade não servir | `inline_data` com `mime_type` e base64 |
 
-Campos da configuração: provedor, modelo, `base_url` (só no compatível com
-OpenAI), chave de API, esforço (Anthropic), limite de páginas por extração e
-"enviar automaticamente após a extração" (desligado: o envio é pelo botão
-**Ler com IA** na tela de revisão, página a página ou todas as pendentes).
+**Predefinições** preenchem formato, endereço e cabeçalho de autenticação dos
+provedores mais comuns (OpenAI, Azure OpenAI, Gemini, Anthropic, Mistral,
+OpenRouter, Ollama local, LM Studio local); a pessoa só informa modelo e chave.
+**Personalizado**: escolhe o formato e preenche o resto, para qualquer outro
+serviço ou gateway corporativo. Autenticação configurável: `Authorization:
+Bearer`, cabeçalho com nome livre (ex.: `api-key` do Azure, `x-api-key`) ou
+nenhuma (servidor local). Parâmetros extras por perfil (ex.: `api-version` do
+Azure, `temperature`, `effort`) vão como JSON e são repassados ao corpo ou à URL.
+
+Particularidades tratadas no adaptador de cada formato, sem a pessoa precisar
+saber:
+
+- **Anthropic:** modelo sugerido na predefinição `claude-opus-5-5` (editável;
+  `claude-sonnet-5-5` é mais barato). Thinking não pode ser desligado no Opus
+  5.5: a profundidade vem de `output_config.effort`, enviado explícito
+  (padrão do modelo é `medium`). `stop_reason == "refusal"` deixa a página
+  pendente com o motivo; o fallback de recusa do servidor (`fallbacks:
+  "default"`, beta `server-side-fallback-2026-07-01`) vem ligado na
+  predefinição e pode ser desligado. Usa o SDK oficial `anthropic`.
+- **Compatível com OpenAI e Gemini nativo:** HTTP direto pela biblioteca
+  padrão (sem SDK de cada empresa), com timeout, repetição em erro 429/5xx e
+  mensagem legível para 401/403/404 ("chave inválida", "modelo não existe").
+- Todos: o adaptador devolve o mesmo `Resultado` (texto, recusa ou erro,
+  tokens de entrada/saída quando a API informa).
+
+Novo formato de API = novo arquivo em `visao/formatos/` implementando
+`transcrever(png: bytes, perfil) -> Resultado` e registrando o nome; nada mais
+no código muda.
+
+Campos gerais da fase: perfil ativo, limite de páginas por extração e "enviar
+automaticamente após a extração" (desligado: o envio é pelo botão **Ler com
+IA** na tela de revisão, página a página ou todas as pendentes).
 
 **Credenciais:** a chave fica no cofre de senhas do sistema (Gerenciador de
 Credenciais do Windows, Keychain, Secret Service) via `keyring`, nunca em
@@ -200,16 +234,19 @@ ambiente. A tela mostra só os últimos 4 caracteres e tem "Testar conexão".
 
 **Código:**
 
-- `visao/` com uma interface comum (`transcrever(png: bytes) -> Resultado`) e
-  um adaptador por provedor (`anthropic.py`, `openai_compativel.py`).
-- `requirements-visao.txt` separado (`anthropic`, `keyring`; o adaptador
-  compatível com OpenAI usa só a biblioteca padrão, para não exigir outro SDK).
+- `visao/` com o fluxo comum (render, envio, auditoria, gravação),
+  `visao/perfis.py` (perfis e predefinições, guardados em
+  `config-visao.json` na pasta de configuração do usuário, sem a chave) e
+  `visao/formatos/` (`openai_compativel.py`, `anthropic.py`, `gemini.py`).
+- `requirements-visao.txt` separado (`anthropic`, `keyring`; os outros
+  formatos usam só a biblioteca padrão).
   Quem não usa a fase não instala nada a mais; o instalador do Windows inclui.
 - Comando avulso para quem usa sem interface:
   `python ler_por_visao.py --indice <index.json> [--pagina NUM:PÁG]`.
 - Testes com provedor falso (sem rede): fluxo completo, recusa, erro de rede,
   resposta com instrução injetada (não grava), limite de páginas, chave nunca
-  no log.
+  no log, e um servidor HTTP local de teste para cada formato (confere o
+  corpo enviado: imagem, modelo, cabeçalho de autenticação, parâmetros extras).
 
 **Riscos específicos:**
 
