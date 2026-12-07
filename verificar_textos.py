@@ -73,6 +73,20 @@ class ErroVerificacao(Exception):
     """Índice, peça, página ou arquivo inválido para verificar/aplicar."""
 
 
+def caminho_do_texto(base: Path, caminho_txt: str | None) -> Path | None:
+    """Arquivo .txt de uma peça, só se ficar dentro da pasta do índice.
+
+    O índice é editável à mão; um `caminho_txt` como "../../x" faria a
+    verificação ler (e o `aplicar`, gravar) fora da pasta da extração.
+    Aceita "\\" de índices gravados no Windows.
+    """
+    if not caminho_txt:
+        return None
+    base = Path(base).resolve()
+    caminho = (base / caminho_txt.replace("\\", "/")).resolve()
+    return caminho if base in caminho.parents else None
+
+
 def _fonte(m: re.Match) -> str:
     """Fonte do texto da página conforme o marcador: nativo, ocr, visão, manual ou pendente."""
     if m.group("fonte"):
@@ -321,20 +335,21 @@ def segmentar(texto: str, num_paginas: int, num_peca: str | None = None) -> tupl
 
 def verificar_peca(peca: dict, base: Path) -> dict:
     """Analisa uma peça do índice e devolve o resultado por página."""
-    caminho = base / peca["caminho_txt"].replace("\\", "/")
+    # Peça sem texto gravado (Fase 5 não gravou: texto vazio) tem caminho_txt null.
+    caminho = caminho_do_texto(base, peca.get("caminho_txt"))
     resultado = {
         "num": peca["num"],
         "tipo": peca.get("tipo", ""),
         "descricao": peca.get("descricao", ""),
         "pagina_inicial": peca.get("pagina_inicial"),
         "num_paginas": peca.get("num_paginas"),
-        "arquivo": str(caminho),
+        "arquivo": str(caminho) if caminho else None,
         "segmentacao": None,
         "paginas": [],
         "erro": None,
     }
 
-    if not caminho.is_file():
+    if caminho is None or not caminho.is_file():
         resultado["erro"] = "txt_ausente"
         return resultado
 
@@ -569,10 +584,9 @@ def aplicar_transcricao(
     peca = next((p for p in dados.get("pecas", []) if p["num"] == num), None)
     if peca is None:
         raise ErroVerificacao(f"peça {num} não está no índice.")
-    if not peca.get("caminho_txt"):
-        raise ErroVerificacao(f"peça {num} não tem arquivo de texto.")
-
-    caminho = indice.parent / peca["caminho_txt"].replace("\\", "/")
+    caminho = caminho_do_texto(indice.parent, peca.get("caminho_txt"))
+    if caminho is None:
+        raise ErroVerificacao(f"peça {num} não tem arquivo de texto (ou o caminho sai da pasta da extração).")
     if not caminho.is_file():
         raise ErroVerificacao(f"arquivo não encontrado: {caminho}")
     texto = caminho.read_text(encoding="utf-8", errors="replace")

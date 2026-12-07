@@ -75,3 +75,15 @@ button:disabled { opacity: .6; cursor: default; }
 .campo-arquivo input { font-size: 1rem; padding: 8px; background: var(--fundo); }
 .andamento progress { width: 100%; height: 14px; accent-color: var(--destaque); }
 .andamento-estado { font-weight: 600; margin: 0 0 8px; }
+
+.navegacao { display: flex; gap: 8px; align-items: center; }
+.revisao { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+@media (max-width: 900px) { .revisao { grid-template-columns: 1fr; } }
+.revisao-imagem, .revisao-texto { background: var(--superficie); border: 1px solid var(--borda); border-radius: var(--raio); padding: 12px; }
+.revisao-imagem .acoes { margin-top: 0; }
+.quadro-imagem { overflow: auto; max-height: 75vh; border: 1px solid var(--borda); background: #888; }
+.quadro-imagem img { display: block; width: 100%; height: auto; }
+.revisao-texto label { display: block; font-weight: 600; margin-bottom: 6px; }
+.revisao-texto textarea { width: 100%; font: inherit; line-height: 1.45; padding: 8px; border: 1px solid var(--borda); border-radius: var(--raio); resize: vertical; min-height: 60vh; }
+button.botao-secundario { background: var(--superficie); color: var(--texto); border-color: var(--borda); }
+.pagina-titulo .editar { font-size: .8rem; font-weight: 400; margin-left: 8px; }

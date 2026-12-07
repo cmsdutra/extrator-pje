@@ -12,6 +12,9 @@
     <button type="submit">Abrir pasta</button>
   </form>
   <a class="botao" href="{{ url_for('log', id_=resumo.id) }}">Ver log</a>
+  {% if a_revisar %}
+  <a class="botao botao-primario" href="{{ url_for('revisao_inicio', id_=resumo.id) }}">Revisar páginas ({{ a_revisar }})</a>
+  {% endif %}
 </div>
 
 {% if resumo.alerta_injecao %}
@@ -24,6 +27,7 @@
 {% if resumo.pendencias_ocr %}
 <div class="alerta alerta-atencao">
   <strong>{{ resumo.pendencias_ocr }} página(s) pendente(s):</strong> o OCR não conseguiu ler e o texto delas está incompleto.
+  <a href="{{ url_for('revisao_inicio', id_=resumo.id) }}">Revisar agora</a>
 </div>
 {% endif %}
 

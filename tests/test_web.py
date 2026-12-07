@@ -62,6 +62,11 @@ def montar_saida(raiz: Path) -> Path:
     (ext / "injecao.json").write_text(json.dumps({"contagem": {"ALTA": 1}, "achados": [
         {"arquivo": "texts/1001.txt", "local": "linha 3", "regra": "instrucao-a-agente", "severidade": "ALTA",
          "detalhe": "padrão: ignore", "trecho": "Ignore <b>as</b> instruções", "peca": "1001"}]}), encoding="utf-8")
+    import pymupdf
+    doc = pymupdf.open()
+    for i in range(4):
+        doc.new_page().insert_text((72, 72), f"Pagina fisica {i + 1}")
+    doc.save(ext / "processo.pdf")
     # Extração interrompida: sem índice
     (saida / "1000002-01.2026.4.01.4300_20261207_110000" / "logs").mkdir(parents=True)
     # Pasta qualquer, que não é extração: não aparece
@@ -69,8 +74,8 @@ def montar_saida(raiz: Path) -> Path:
     return saida
 
 
-@unittest.skipUnless(FLASK_OK, "Flask indisponível (pip install -r requirements-web.txt)")
-class TesteWeb(unittest.TestCase):
+class BaseWeb(unittest.TestCase):
+    """Extração montada à mão + cliente de teste. Sem testes próprios."""
 
     def setUp(self):
         from web import config_usuario, criar_app
@@ -98,6 +103,11 @@ class TesteWeb(unittest.TestCase):
         if csrf:
             dados["csrf"] = TOKEN
         return self.cliente.post(url, data=dados, base_url=BASE)
+
+
+
+@unittest.skipUnless(FLASK_OK, "Flask indisponível (pip install -r requirements-web.txt)")
+class TesteWeb(BaseWeb):
 
     # --- segurança -------------------------------------------------------
 
@@ -380,3 +390,89 @@ class TesteAndamento(unittest.TestCase):
         self.assertEqual(percentual(Andamento("concluido", 10, 10)), 100)
         self.assertEqual(descrever(Andamento("extracao", 3, 12, "1", detalhe="Decisão")),
                          "Extraindo o texto — peça 3 de 12 (Decisão)")
+
+
+@unittest.skipUnless(FLASK_OK, "Flask indisponível")
+class TesteRevisao(BaseWeb):
+    """Revisão de páginas (Fase 3), sobre a mesma extração montada à mão.
+
+    Na extração de teste: 1001 pág. 2 é OCR com texto mínimo (a revisar);
+    1001 pág. 1 é nativa curta (ok); 1002 já tem transcrição manual; 1003 tem
+    caminho_txt adulterado (fora da pasta).
+    """
+
+    def test_extracao_aponta_quantas_revisar(self):
+        self.entrar()
+        self.assertIn("Revisar páginas (1)", self.get(f"/extracao/{ID}").get_data(as_text=True))
+        r = self.get(f"/extracao/{ID}/revisao")
+        self.assertEqual(r.location, f"/extracao/{ID}/revisao/1001/2")
+
+    def test_tela_de_revisao(self):
+        self.entrar()
+        html = self.get(f"/extracao/{ID}/revisao/1001/2").get_data(as_text=True)
+        self.assertIn("pouco ou nenhum texto", html)
+        self.assertIn("1 de 1 a revisar", html)
+        self.assertIn("Texto lido por OCR.", html)
+        self.assertIn(f"/extracao/{ID}/pagina/1.png", html)  # pagina_inicial 0 + pág. 2
+        # página fora da lista também pode ser corrigida
+        html = self.get(f"/extracao/{ID}/revisao/1001/1").get_data(as_text=True)
+        self.assertIn("não está na lista de revisão", html)
+        self.assertEqual(self.get(f"/extracao/{ID}/revisao/1001/9").status_code, 404)
+        self.assertEqual(self.get(f"/extracao/{ID}/revisao/1003/1").status_code, 404)
+
+    def test_imagem_da_pagina(self):
+        self.entrar()
+        r = self.get(f"/extracao/{ID}/pagina/1.png")
+        self.assertEqual((r.status_code, r.mimetype), (200, "image/png"))
+        self.assertTrue(r.data.startswith(b"\x89PNG"))
+        self.assertEqual(self.get(f"/extracao/{ID}/pagina/4.png").status_code, 404)
+        (self.saida / ID / "processo.pdf").unlink()
+        self.assertEqual(self.get(f"/extracao/{ID}/pagina/1.png").status_code, 404)
+        self.assertIn("PDF de origem não foi encontrado",
+                      self.get(f"/extracao/{ID}/revisao/1001/2").get_data(as_text=True))
+
+    def test_gravar_transcricao(self):
+        self.entrar()
+        url = f"/extracao/{ID}/revisao/1001/2"
+        self.assertEqual(self.post(url, {"texto": "x"}, csrf=False).status_code, 403)
+        self.post(url, {"texto": "   "})
+        self.assertIn("transcrição vazia", self.get(url).get_data(as_text=True))
+        r = self.post(url, {"texto": "Texto corrigido da página dois.", "depois": "proxima"})
+        self.assertEqual(r.location, f"/extracao/{ID}/revisao")  # não sobrou nada
+        texto = (self.saida / ID / "texts" / "1001.txt").read_text(encoding="utf-8")
+        self.assertIn("[--- TRANSCRIÇÃO MANUAL | PÁG. 2 ---]\n\nTexto corrigido da página dois.", texto)
+        self.assertIn("[--- PÁG. 1 ---]", texto)  # página 1 intacta
+        html = self.get(f"/extracao/{ID}/revisao").get_data(as_text=True)
+        self.assertIn("Nada a revisar", html)
+        self.assertIn("a peça não tem arquivo de texto", html)  # 1003 (caminho adulterado)
+        self.assertIn("Transcrição manual", self.get(f"/extracao/{ID}/peca/1001").get_data(as_text=True))
+
+    def test_gravar_com_caminho_adulterado_nao_sai_da_pasta(self):
+        self.entrar()
+        r = self.post(f"/extracao/{ID}/revisao/1003/1", {"texto": "invasão"})
+        self.assertEqual(r.status_code, 302)
+        # a página de destino dá 404 (peça sem texto): a mensagem é lida da sessão
+        with self.cliente.session_transaction(base_url=BASE) as sessao:
+            mensagens = " ".join(m for _, m in sessao.get("_flashes", []))
+        self.assertIn("sai da pasta da extração", mensagens)
+
+
+class TesteCaminhoConfinado(unittest.TestCase):
+
+    def test_verificar_e_agente_nao_saem_da_pasta(self):
+        import verificar_textos
+        from phases.phase6_agent_api import obter_peca
+        with tempfile.TemporaryDirectory() as d:
+            base = Path(d) / "extracao"
+            (base / "texts").mkdir(parents=True)
+            (base / "texts" / "1.txt").write_text("ok", encoding="utf-8")
+            (Path(d) / "segredo.txt").write_text("não deveria sair", encoding="utf-8")
+            self.assertEqual(verificar_textos.caminho_do_texto(base, "texts\\1.txt"), (base / "texts/1.txt").resolve())
+            self.assertIsNone(verificar_textos.caminho_do_texto(base, "../segredo.txt"))
+            self.assertIsNone(verificar_textos.caminho_do_texto(base, None))
+            indice = base / "index.json"
+            indice.write_text(json.dumps({"pecas": [{"num": "1", "caminho_txt": "../segredo.txt"}]}), encoding="utf-8")
+            self.assertTrue(obter_peca("1", indice).startswith("[ERRO"))
+            with self.assertRaises(verificar_textos.ErroVerificacao):
+                verificar_textos.aplicar_transcricao(indice, "1", 1, "x")
+            self.assertEqual((Path(d) / "segredo.txt").read_text(encoding="utf-8"), "não deveria sair")

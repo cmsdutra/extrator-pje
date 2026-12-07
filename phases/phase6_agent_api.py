@@ -92,7 +92,13 @@ def obter_peca(num: str, index_path: str | Path, com_aviso: bool = True) -> str:
 
     # caminho_txt é relativo ao diretório que contém o index.json. Índices antigos
     # gerados no Windows gravaram "\\" como separador: normaliza para abrir em qualquer SO.
-    txt_path = index_path.parent / caminho.replace("\\", "/")
+    # Nunca fora da pasta do índice: um índice adulterado ("../../x") não pode
+    # entregar ao agente um arquivo qualquer do computador.
+    base = index_path.parent.resolve()
+    txt_path = (base / caminho.replace("\\", "/")).resolve()
+    if base not in txt_path.parents:
+        log.error("obter_peca | Caminho fora da pasta do índice: %s", caminho)
+        return f"[ERRO: caminho do texto da peça {num} é inválido]"
     if not txt_path.exists():
         log.error("obter_peca | Arquivo não encontrado: %s", txt_path)
         return f"[ERRO: arquivo {txt_path} não encontrado]"

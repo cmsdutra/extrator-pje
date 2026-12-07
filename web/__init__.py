@@ -9,6 +9,7 @@ Telas desta fase:
   /extracao/<id>/peca/<num>      texto da peça, por página
   /extracao/<id>/injecao         achados da auditoria de prompt injection
   /configuracoes                 pasta de saída, Tesseract, versão
+  /extracao/<id>/revisao         revisão das páginas pendentes, uma por vez
   /nova                          envio do PDF e fila de extrações
   /tarefa/<id>                   andamento de uma extração (consulta /estado)
 """
@@ -21,7 +22,8 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, url_for
+from flask import (Flask, Response, abort, flash, jsonify, redirect, render_template, request, send_file,
+                   url_for)
 from werkzeug.exceptions import RequestEntityTooLarge
 from werkzeug.utils import secure_filename
 
@@ -31,7 +33,7 @@ if str(RAIZ) not in sys.path:
 
 from phases.phase6_agent_api import buscar_pecas  # noqa: E402
 from versao import VERSAO  # noqa: E402
-from web import config_usuario, extracoes, seguranca, tarefas  # noqa: E402
+from web import config_usuario, extracoes, revisao, seguranca, tarefas  # noqa: E402
 from web.extracoes import ExtracaoNaoEncontrada  # noqa: E402
 
 
@@ -201,8 +203,81 @@ def criar_app(
                              data_inicio=_data_br(filtro["de"]), data_fim=_data_br(filtro["ate"]))
         pendentes = {num: len(pgs) for num, pgs in extracoes.pendencias_por_peca(p).items()}
         tipos = sorted({pc.get("tipo") for pc in dados.get("pecas", []) if pc.get("tipo")})
+        a_revisar, _ = revisao.pendencias(p)
         return render_template("extracao.html", resumo=resumo, dados=dados, pecas=pecas,
-                               filtro=filtro, tipos=tipos, pendentes=pendentes)
+                               filtro=filtro, tipos=tipos, pendentes=pendentes, a_revisar=len(a_revisar))
+
+    # --- revisão de páginas ----------------------------------------------
+
+    def _pasta_completa(id_: str) -> Path:
+        p = pasta(id_)
+        if not (p / "index.json").is_file():
+            abort(404)
+        return p
+
+    @app.get("/extracao/<id_>/revisao")
+    def revisao_inicio(id_):
+        p = _pasta_completa(id_)
+        paginas, pecas_erro = revisao.pendencias(p)
+        if paginas:
+            return redirect(url_for("revisao_pagina", id_=id_, num=paginas[0]["num"], pagina=paginas[0]["pagina"]))
+        return render_template("revisao_vazia.html", resumo=extracoes.resumir(p), pecas_erro=pecas_erro)
+
+    @app.get("/extracao/<id_>/revisao/<num>/<int:pagina>")
+    def revisao_pagina(id_, num, pagina):
+        p = _pasta_completa(id_)
+        try:
+            entrada = extracoes.peca(p, num)
+        except ExtracaoNaoEncontrada:
+            abort(404)
+        atual = revisao.texto_da_pagina(p, entrada, pagina)
+        if atual is None:
+            abort(404)
+        paginas, _ = revisao.pendencias(p)
+        pos = revisao.posicao(paginas, num, pagina)
+        item = paginas[pos] if pos is not None else None
+        anterior = paginas[pos - 1] if pos else None
+        seguinte = paginas[pos + 1] if pos is not None and pos + 1 < len(paginas) else None
+        if pos is None and paginas:
+            seguinte = paginas[0]
+        indice_pdf = (entrada.get("pagina_inicial") or 0) + pagina - 1
+        tem_pdf = revisao.pdf_da_extracao(p, extracoes.indice(p)) is not None
+        return render_template("revisao.html", resumo=extracoes.resumir(p), peca=entrada, pagina=pagina,
+                               atual=atual, item=item, pos=pos, total=len(paginas),
+                               anterior=anterior, seguinte=seguinte, indice_pdf=indice_pdf, tem_pdf=tem_pdf)
+
+    @app.post("/extracao/<id_>/revisao/<num>/<int:pagina>")
+    def revisao_gravar(id_, num, pagina):
+        p = _pasta_completa(id_)
+        antes, _ = revisao.pendencias(p)
+        ordem = [(x["num"], x["pagina"]) for x in antes]
+        try:
+            revisao.gravar(p, num, pagina, request.form.get("texto", ""))
+        except revisao.ErroVerificacao as exc:
+            flash(f"Não foi possível gravar: {exc}", "erro")
+            return redirect(url_for("revisao_pagina", id_=id_, num=num, pagina=pagina))
+        flash(f"Página {pagina} da peça {num} gravada como transcrição manual.", "ok")
+        if request.form.get("depois") == "ficar":
+            return redirect(url_for("revisao_pagina", id_=id_, num=num, pagina=pagina))
+        depois, _ = revisao.pendencias(p)
+        prox = revisao.proxima(depois, (num, pagina), ordem)
+        if prox is None:
+            return redirect(url_for("revisao_inicio", id_=id_))
+        return redirect(url_for("revisao_pagina", id_=id_, num=prox["num"], pagina=prox["pagina"]))
+
+    @app.get("/extracao/<id_>/pagina/<int:indice>.png")
+    def pagina_imagem(id_, indice):
+        p = _pasta_completa(id_)
+        pdf = revisao.pdf_da_extracao(p, extracoes.indice(p))
+        if pdf is None:
+            abort(404)
+        try:
+            png = revisao.renderizar(pdf, indice)
+        except Exception:  # noqa: BLE001 — PDF ilegível/movido: sem imagem, a tela avisa
+            png = None
+        if png is None:
+            abort(404)
+        return Response(png, mimetype="image/png")
 
     @app.get("/extracao/<id_>/peca/<num>")
     def peca(id_, num):

@@ -155,6 +155,21 @@ OCR, PDF de 4 peças em 21 s. Detalhes da implementação:
 
 ### Fase 3 — Revisão de pendências
 
+✅ Concluída em 2026-12-07 (69 testes). Conferida no servidor real: foto
+pendente renderizada na página certa do PDF, transcrição gravada,
+`verificar_textos` sem pendências depois. Além do previsto:
+
+- **Caminhos confinados no motor:** `verificar_peca`, `aplicar_transcricao` e
+  `obter_peca` (Fase 6) usavam o `caminho_txt` do índice sem conferir; um
+  índice adulterado (`../../x`) faria a verificação ler, o `aplicar` gravar e
+  o agente receber um arquivo de fora da extração. Agora
+  `verificar_textos.caminho_do_texto` e a Fase 6 recusam.
+- `verificar_peca` quebrava com peça sem texto (`caminho_txt` null).
+- Botão *Apagar texto* (OCR de foto pré-preenche lixo) e zoom da imagem.
+- Peças sem texto por página aparecem à parte, na tela "Nada a revisar".
+- Imagem renderizada na hora do PDF guardado na extração (ou do
+  `arquivo_origem`, para extrações da linha de comando); sem PDF, a tela avisa.
+
 - Tela 4, usando `aplicar_transcricao` e as imagens de `vision_pending/`.
 - Também lista as páginas que `verificar_textos` marca como `suspeito` ou
   `ilegivel` (não só as pendentes do OCR), renderizando a imagem sob demanda.

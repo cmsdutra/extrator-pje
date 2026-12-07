@@ -23,7 +23,8 @@
 <div id="texto-peca" class="texto">
   {% for pg in paginas %}
   <section class="pagina pagina-{{ pg.fonte }}">
-    {% if pg.pagina %}<h2 class="pagina-titulo">Página {{ pg.pagina }} <span class="selo selo-fonte">{{ pg.rotulo }}</span></h2>{% endif %}
+    {% if pg.pagina %}<h2 class="pagina-titulo">Página {{ pg.pagina }} <span class="selo selo-fonte">{{ pg.rotulo }}</span>
+      <a class="editar" href="{{ url_for('revisao_pagina', id_=resumo.id, num=peca.num, pagina=pg.pagina) }}">corrigir</a></h2>{% endif %}
     <pre>{{ pg.texto }}</pre>
   </section>
   {% endfor %}

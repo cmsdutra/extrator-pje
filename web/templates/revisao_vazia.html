@@ -1,0 +1,17 @@
+{% extends "base.html" %}
+{% block titulo %}Revisão · {{ resumo.processo }}{% endblock %}
+{% block conteudo %}
+<p class="migalha"><a href="{{ url_for('inicio') }}">Extrações</a> › <a href="{{ url_for('extracao', id_=resumo.id) }}">{{ resumo.processo }}</a> › Revisão</p>
+<h1>Nada a revisar</h1>
+<p><span class="selo selo-ok">pronto</span> Todas as páginas passaram na verificação ou já foram transcritas.</p>
+{% if pecas_erro %}
+<h2>Peças sem texto por página</h2>
+<p class="discreto">Estas peças não têm texto que possa ser revisado página a página:</p>
+<ul>
+  {% for p in pecas_erro %}
+  <li><a href="{{ url_for('peca', id_=resumo.id, num=p.num) }}">{{ p.num }}</a> {{ p.tipo or "" }} — {{ p.motivos_legiveis|join("; ") }}</li>
+  {% endfor %}
+</ul>
+{% endif %}
+<p><a class="botao" href="{{ url_for('extracao', id_=resumo.id) }}">Voltar à extração</a></p>
+{% endblock %}

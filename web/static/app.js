@@ -55,3 +55,24 @@ document.addEventListener("click", async (evento) => {
   }
   setTimeout(consultar, 1000);
 })();
+
+// Zoom da imagem na revisão (largura relativa ao quadro).
+(function zoom() {
+  const img = document.getElementById("imagem-pagina");
+  if (!img) return;
+  let escala = 100;
+  document.querySelectorAll("[data-zoom]").forEach((botao) => {
+    botao.addEventListener("click", () => {
+      escala = Math.min(400, Math.max(50, escala + Number(botao.dataset.zoom) * 25));
+      img.style.width = `${escala}%`;
+    });
+  });
+})();
+
+// "Apagar texto" na revisão: útil quando o OCR deixou só lixo (foto, carimbo).
+document.addEventListener("click", (evento) => {
+  const botao = evento.target.closest("[data-limpar]");
+  if (!botao) return;
+  const campo = document.querySelector(botao.dataset.limpar);
+  if (campo) { campo.value = ""; campo.focus(); }
+});

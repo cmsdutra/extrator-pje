@@ -1,0 +1,55 @@
+{% extends "base.html" %}
+{% block titulo %}Revisão · {{ peca.num }} pág. {{ pagina }}{% endblock %}
+{% block conteudo %}
+<p class="migalha"><a href="{{ url_for('inicio') }}">Extrações</a> › <a href="{{ url_for('extracao', id_=resumo.id) }}">{{ resumo.processo }}</a> › Revisão</p>
+
+<div class="cabecalho">
+  <h1>{{ peca.tipo or "Peça" }} {{ peca.num }} · página {{ pagina }} <span class="discreto">de {{ peca.num_paginas }}</span></h1>
+  <div class="navegacao">
+    {% if total %}<span class="discreto">{{ (pos + 1) if pos is not none else "—" }} de {{ total }} a revisar</span>{% endif %}
+    {% if anterior %}<a class="botao" href="{{ url_for('revisao_pagina', id_=resumo.id, num=anterior.num, pagina=anterior.pagina) }}">‹ Anterior</a>{% endif %}
+    {% if seguinte %}<a class="botao" href="{{ url_for('revisao_pagina', id_=resumo.id, num=seguinte.num, pagina=seguinte.pagina) }}">Pular ›</a>{% endif %}
+  </div>
+</div>
+
+{% if item %}
+<p class="alerta alerta-atencao"><strong>Por que revisar:</strong> {{ item.motivos_legiveis|join("; ") }}.</p>
+{% else %}
+<p class="alerta alerta-info">Esta página não está na lista de revisão (texto atual: {{ atual.rotulo }}). Você pode corrigi-la mesmo assim.</p>
+{% endif %}
+
+<div class="revisao">
+  <section class="revisao-imagem">
+    <div class="acoes">
+      <button type="button" data-zoom="-1" aria-label="Diminuir">−</button>
+      <button type="button" data-zoom="1" aria-label="Aumentar">+</button>
+      <span class="discreto">página {{ indice_pdf + 1 }} do PDF</span>
+    </div>
+    <div class="quadro-imagem">
+      {% if tem_pdf %}
+        <img id="imagem-pagina" src="{{ url_for('pagina_imagem', id_=resumo.id, indice=indice_pdf) }}"
+             alt="Imagem da página {{ pagina }} da peça {{ peca.num }}">
+      {% else %}
+        <p class="vazio">O PDF de origem não foi encontrado (foi movido ou apagado). Transcreva a partir do PDF aberto em outro programa.</p>
+      {% endif %}
+    </div>
+  </section>
+
+  <section class="revisao-texto">
+    <form method="post">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <div class="cabecalho">
+        <label for="texto">Texto da página <span class="selo selo-fonte">atual: {{ atual.rotulo }}</span></label>
+        <button type="button" class="botao-secundario" data-limpar="#texto">Apagar texto</button>
+      </div>
+      <textarea id="texto" name="texto" rows="24" spellcheck="true" lang="pt-BR">{{ atual.texto }}</textarea>
+      <p class="discreto">Transcreva o que está na imagem. Página sem texto (foto, em branco): descreva entre colchetes,
+        ex.: <code>[fotografia de imóvel rural]</code>. Ao gravar, a página fica marcada como transcrição manual.</p>
+      <div class="acoes">
+        <button type="submit" name="depois" value="proxima">Gravar e ir para a próxima</button>
+        <button type="submit" name="depois" value="ficar" class="botao-secundario">Gravar</button>
+      </div>
+    </form>
+  </section>
+</div>
+{% endblock %}

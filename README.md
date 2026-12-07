@@ -133,10 +133,15 @@ navegador. Nela é possível:
 - navegar pelas extrações da pasta de saída (padrão: `Documentos/Extrator PJe`,
   configurável na própria interface), pelas peças, com filtro por tipo e
   período, e pelo texto de cada peça, página a página;
+- **revisar páginas** (*Revisar páginas*): as que o OCR não leu e as que a
+  verificação acha ilegíveis ou suspeitas aparecem uma por vez, com a imagem
+  da página ao lado do texto editável; ao gravar, a página recebe o marcador
+  `TRANSCRIÇÃO MANUAL` e sai da lista. Qualquer página pode ser corrigida pelo
+  link *corrigir* no texto da peça;
 - ver os achados de prompt injection, o log e o diagnóstico do Tesseract.
 
-A revisão das páginas pendentes vem na próxima fase. O PDF enviado fica dentro
-da pasta da extração (`arquivo_origem` no índice aponta para ele).
+O PDF enviado fica dentro da pasta da extração (`arquivo_origem` no índice
+aponta para ele); é dele que a revisão tira a imagem das páginas.
 
 Segurança: o endereço aberto traz um código de acesso novo a cada
 inicialização; sem ele, nenhuma página abre (nem para outro usuário do mesmo
