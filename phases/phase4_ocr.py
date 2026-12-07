@@ -20,9 +20,11 @@ da autochecagem. O texto é depois mesclado com o texto nativo pela Fase 5.
 
 import os
 import sys
-from concurrent.futures import ThreadPoolExecutor
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import asdict
 from pathlib import Path
+from typing import Callable
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import (
@@ -35,6 +37,7 @@ from config import (
 from logger import get_logger
 from ocr import Estrategia, TesseractIndisponivel, ocr_pagina
 from ocr import tesseract
+from utils.execucao import ExtracaoCancelada, checar
 from utils.ruido_pje import remover_ruido_pje
 
 log = get_logger(__name__)
@@ -56,8 +59,10 @@ def _pendente_por_erro(idx: int, erro: str) -> tuple[str, dict]:
     return texto, diagnostico
 
 
-def _ocr_pagina(pdf_path: str, idx: int, pagina_absoluta: int) -> tuple[int, str, dict]:
+def _ocr_pagina(pdf_path: str, idx: int, pagina_absoluta: int,
+                cancelar: threading.Event | None = None) -> tuple[int, str, dict]:
     """OCR de uma página da peça (`idx` relativo à peça, 0-based) → (idx, texto, diagnóstico)."""
+    checar(cancelar)
     try:
         r = ocr_pagina(pdf_path, pagina_absoluta, idioma=TESSERACT_LANG,
                        estrategias=ESTRATEGIAS, timeout=OCR_TIMEOUT_SECONDS,
@@ -93,6 +98,8 @@ def processar_peca_ocr(
     pdf_path: str | Path,
     paginas_ocr: list[int],
     pagina_inicial_absoluta: int = 0,
+    ao_concluir_pagina: Callable[[int, int], None] | None = None,
+    cancelar: threading.Event | None = None,
 ) -> tuple[str, dict, dict[int, str]]:
     """
     Aplica OCR nas páginas indicadas de uma peça.
@@ -104,6 +111,9 @@ def processar_peca_ocr(
                               PyMuPDF não compartilha documento entre threads)
     paginas_ocr             : índices 0-based das páginas, relativos à peça
     pagina_inicial_absoluta : índice 0-based da 1ª página da peça no PDF
+    ao_concluir_pagina      : chamado com (concluídas, total) a cada página
+    cancelar                : Event; ligado → páginas ainda não iniciadas não
+                              rodam e ExtracaoCancelada é lançada
 
     Retorno
     -------
@@ -130,9 +140,18 @@ def processar_peca_ocr(
         resultados = [(idx, *_pendente_por_erro(idx, indisponivel)) for idx in paginas_ocr]
     else:
         workers = min(len(paginas_ocr), os.cpu_count() or 1)
+        resultados = []
         with ThreadPoolExecutor(workers) as pool:
-            resultados = list(pool.map(
-                lambda idx: _ocr_pagina(pdf_arg, idx, pagina_inicial_absoluta + idx), paginas_ocr))
+            futuros = [pool.submit(_ocr_pagina, pdf_arg, idx, pagina_inicial_absoluta + idx, cancelar)
+                       for idx in paginas_ocr]
+            try:
+                for futuro in as_completed(futuros):
+                    resultados.append(futuro.result())
+                    if ao_concluir_pagina:
+                        ao_concluir_pagina(len(resultados), len(paginas_ocr))
+            except ExtracaoCancelada:
+                pool.shutdown(wait=True, cancel_futures=True)
+                raise
 
     textos: dict[int, str] = {}
     diagnosticos: dict[int, dict] = {}

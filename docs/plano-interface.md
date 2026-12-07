@@ -50,6 +50,17 @@ sem a interface.
 
 ### Fase 0 — Preparar o motor (sem interface)
 
+✅ Concluída em 2026-12-07 (43 testes). Além do previsto:
+
+- **Bug no auditor do cofre:** a regra de fonte branca comparava a cor com o
+  inteiro `0xFFFFFF`, mas o PyMuPDF atual dá tupla `(1.0, 1.0, 1.0)`: texto em
+  fonte branca nunca era apontado. O teste do cofre não pegava porque o mesmo
+  PDF tinha texto em modo 3. Corrigido, e a regra só dispara sem fundo
+  colorido/imagem sob o texto; virou `texto-branco-pdf` (MÉDIA). Nos 134 PDFs
+  locais: 54 arquivos com texto branco, 12 sem fundo (títulos de seção dos
+  acórdãos do STF, invisíveis e benignos).
+- `auditar_injecao.py` sem `--tarefa` (escopo de tarefa do cofre).
+
 Mudanças pequenas no motor para que a interface não precise copiar lógica nem
 ler `print`. Todas com teste em `tests/`.
 

@@ -42,6 +42,7 @@ GNU General Public License for more details.
    - [Processamento de PDF](#31-processamento-de-pdf)
    - [Consulta de peças](#32-consulta-de-peças)
    - [Verificação de qualidade](#33-verificação-de-qualidade)
+   - [Auditoria de prompt injection](#34-auditoria-de-prompt-injection)
 4. [Uso via tools para agentes LLM](#4-uso-via-tools-para-agentes-llm)
    - [Conceito](#41-conceito)
    - [Definições das tools](#42-definições-das-tools)
@@ -76,6 +77,11 @@ sudo apt install tesseract-ocr tesseract-ocr-por tesseract-ocr-osd
 
 Sem o Tesseract, o pipeline roda do mesmo jeito: as páginas que precisariam
 de OCR ficam pendentes, com a imagem em `vision_pending/`.
+
+O Tesseract é procurado nesta ordem: variável de ambiente
+`EXTRATOR_TESSERACT` (caminho do executável), pasta `tesseract/` ao lado do
+programa (Tesseract embutido, com os idiomas em `tesseract/tessdata/`), `PATH`
+e, no Windows, as pastas de instalação padrão.
 
 ---
 
@@ -324,8 +330,31 @@ python verificar_textos.py aplicar --indice <caminho/index.json> \
 ```
 
 A página passa a ter o marcador `CONTEÚDO EXTRAÍDO POR VISÃO` e deixa de
-aparecer como pendente. Para checar um `.txt` avulso, sem índice:
-`python verificar_textos.py --arquivo <arquivo.txt>`.
+aparecer como pendente. Com `--manual`, o marcador é `TRANSCRIÇÃO MANUAL`
+(transcrição feita por pessoa, não por modelo). Para checar um `.txt` avulso,
+sem índice: `python verificar_textos.py --arquivo <arquivo.txt>`.
+
+### 3.4 Auditoria de prompt injection
+
+Os textos extraídos são entregues a agentes de IA (seção 4). Uma peça de parte
+pode trazer instrução escondida para o agente ("ignore as instruções
+anteriores", texto em fonte branca, caracteres invisíveis). Ao fim de cada
+extração, o pipeline audita o PDF e os `.txt` com regras determinísticas
+(nenhum modelo de IA é chamado) e grava:
+
+- `injecao.txt` — relatório legível; trechos entre `<<< >>>` são dados;
+- `injecao.json` — achados com regra, severidade (ALTA, MÉDIA) e peça;
+- no `index.json`, a contagem geral e `indicios_injecao` por peça.
+
+O terminal mostra um alerta quando há achado ALTA ou MÉDIA, e `obter_peca` e
+`chunkar_peca` prefixam um aviso ao texto da peça afetada. Achado é indício,
+não conclusão: revise o trecho apontado. Auditoria avulsa de outros arquivos:
+
+```bash
+python auditar_injecao.py <arquivos ou pastas> [--all] [--json]
+```
+
+Códigos de saída: `0` nenhum indício, `1` há achados, `2` nada a varrer.
 
 ---
 
@@ -547,6 +576,12 @@ O arquivo `index.json` fica na raiz da subpasta de saída de cada extração.
   "assunto": "ADVOGADO: ...; AUTOR: ...",
   "arquivo_origem": "/home/usuario/processos/1012192-07.2025.4.01.4300.pdf",
   "ocr_autocheck": "ocr_autocheck.json",
+  "injecao": {
+    "relatorio": "injecao.txt",
+    "dados": "injecao.json",
+    "contagem": {"ALTA": 0, "MEDIA": 0, "BAIXA": 0},
+    "erro": null
+  },
   "total_pecas": 16,
   "pecas": [ ... ]
 }
@@ -554,7 +589,8 @@ O arquivo `index.json` fica na raiz da subpasta de saída de cada extração.
 
 `arquivo_origem` é o caminho absoluto do PDF no momento da extração.
 `ocr_autocheck` aponta para o diagnóstico de triagem e OCR, que fica fora do
-índice para mantê-lo leve.
+índice para mantê-lo leve. `injecao` resume a auditoria de prompt injection
+(seção 3.4); `erro` é preenchido se a auditoria falhar.
 
 **Schema de cada entrada em `pecas`:**
 
@@ -569,7 +605,8 @@ O arquivo `index.json` fica na raiz da subpasta de saída de cada extração.
   "num_paginas": 13,
   "metodo_identificacao": "toc",
   "caminho_txt": "texts/2220866253.txt",
-  "processo": "1012192-07.2025.4.01.4300"
+  "processo": "1012192-07.2025.4.01.4300",
+  "indicios_injecao": {"ALTA": 0, "MEDIA": 0}
 }
 ```
 
@@ -585,6 +622,7 @@ O arquivo `index.json` fica na raiz da subpasta de saída de cada extração.
 | `metodo_identificacao` | string | `"toc"` (bookmark no formato `Tipo \| Descrição \| NUM \| data`), `"toc_titulo_simples"` (bookmark só com título; NUM lido do cabeçalho da página), `"varredura"` (regex de fallback) ou `"varredura_ocr"` (cabeçalho lido por OCR; o documento inteiro passa por OCR) |
 | `caminho_txt` | string \| null | Caminho relativo ao arquivo `.txt` extraído, sempre com `/` |
 | `processo` | string \| null | Número do processo raiz no formato CNJ |
+| `indicios_injecao` | object | Achados ALTA e MÉDIA de prompt injection na peça |
 
 ---
 
@@ -638,6 +676,14 @@ PDF do PJe
                              │
                              ▼
 ┌─────────────────────────────────────────────────────────────────┐
+│  Fase 7 — Auditoria de prompt injection                         │
+│  Regras determinísticas (pacote injecao/) sobre o PDF e os      │
+│  .txt: texto oculto, instrução a agente, invisíveis, etc.       │
+│  Saída: injecao.txt, injecao.json, contagem por peça            │
+└────────────────────────────┬────────────────────────────────────┘
+                             │
+                             ▼
+┌─────────────────────────────────────────────────────────────────┐
 │  Fase 0 — Índice JSON                                           │
 │  Consolida metadados das fases anteriores em index.json.        │
 │  Inclui metadados do documento raiz (processo, autor,           │
@@ -682,14 +728,17 @@ extrator-pje/
 ├── config.py                # Constantes e parâmetros configuráveis
 ├── logger.py                # Configuração centralizada de logging
 ├── verificar_textos.py      # Verificação de legibilidade por página
+├── auditar_injecao.py       # Auditoria avulsa de prompt injection
 ├── requirements.txt         # Dependências Python
 ├── ocr/                     # OCR: Tesseract, orientação, cascata, qualidade
 │   ├── tesseract.py
 │   ├── orientacao.py
 │   ├── motor.py
 │   └── qualidade.py
+├── injecao/                 # Auditoria de prompt injection (regras, PDF, texto)
 ├── tests/
-│   └── test_pipeline.py     # Testes com PDF sintético do PJe
+│   ├── test_pipeline.py     # Testes com PDF sintético do PJe
+│   └── test_injecao.py      # Testes do auditor de prompt injection
 ├── docs/
 │   └── plano-atualizacao.md # Plano de atualização a partir do cofre
 ├── phases/
@@ -699,8 +748,10 @@ extrator-pje/
 │   ├── phase3_extract.py    # Extração nativa e triagem de qualidade
 │   ├── phase4_ocr.py        # OCR para páginas digitalizadas
 │   ├── phase5_persist.py    # Sanitização e gravação em .txt
-│   └── phase6_agent_api.py  # Tools e dispatcher para agentes LLM
+│   ├── phase6_agent_api.py  # Tools e dispatcher para agentes LLM
+│   └── phase7_injecao.py    # Auditoria de prompt injection no pipeline
 └── utils/
+    ├── execucao.py          # Andamento e cancelamento (para a interface)
     └── ruido_pje.py         # Cabeçalhos/rodapés do PJe (triagem e OCR)
 ```
 
@@ -715,6 +766,7 @@ extrator-pje/
     ├── ocr_autocheck.json           ← diagnóstico de triagem e OCR
     ├── ocr_raw/<num>.txt            ← texto bruto do OCR
     ├── vision_pending/*.png         ← páginas pendentes para leitura
+    ├── injecao.txt / injecao.json   ← auditoria de prompt injection
     └── logs/
         └── extrator_pje_*.log       ← log completo da execução
 ```
@@ -760,8 +812,9 @@ os módulos de fase para calibrar o comportamento do sistema.
 python -m unittest discover -s tests -v
 ```
 
-Os testes geram um PDF sintético no formato de exportação do PJe (peça nativa,
-peça escaneada girada 90°, foto sem texto e certidão com bookmark só-título) e
-rodam o pipeline inteiro, além de `cli.py` e `verificar_textos.py`. Levam cerca
+Os testes geram um PDF sintético no formato de exportação do PJe (peça nativa
+com instrução escondida em fonte branca, peça escaneada girada 90°, foto sem
+texto e certidão com bookmark só-título) e rodam o pipeline inteiro, além de
+`cli.py`, `verificar_textos.py` e do auditor de prompt injection. Levam cerca
 de 20 s. Os testes do pipeline exigem o Tesseract com `por` e `osd`; sem ele,
 são pulados e os demais continuam rodando.

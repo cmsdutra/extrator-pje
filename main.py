@@ -12,6 +12,7 @@ Para cada execução, cria uma subpasta isolada dentro de <pasta_base>:
         ocr_autocheck.json          diagnóstico da triagem e do OCR, por peça
         ocr_raw/<num>.txt           texto bruto do OCR (quando há OCR)
         vision_pending/<num>_pNNN.png  páginas que o OCR não resolveu
+        injecao.txt / injecao.json  auditoria de prompt injection
         logs/
             extrator_pje_<YYYYMMDD_HHMMSS>.log
 
@@ -28,6 +29,7 @@ import argparse
 import json
 import logging
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -43,6 +45,8 @@ from phases.phase1_mapping import executar as mapear
 from phases.phase3_extract import extrair_peca
 from phases.phase4_ocr import processar_peca_ocr
 from phases.phase5_persist import gravar_peca
+from phases.phase7_injecao import executar as auditar_injecao
+from utils.execucao import Andamento, ExtracaoCancelada, Progresso, avisar, checar
 
 
 def _numero_processo(pdf_path: Path) -> str:
@@ -113,7 +117,12 @@ def _renderizar_pendencias_visao(
         item["imagem_visao"] = destino.relative_to(output_dir).as_posix()
 
 
-def executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = None) -> dict:
+def executar_pipeline(
+    pdf_path: str | Path,
+    output_base: str | Path | None = None,
+    progresso: Progresso | None = None,
+    cancelar: threading.Event | None = None,
+) -> dict:
     """
     Executa o pipeline completo sobre um PDF do PJe (ver `_executar_pipeline`).
 
@@ -124,15 +133,24 @@ def executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = Non
 
     Erros (arquivo ausente, nenhuma peça identificada) viram exceções:
     FileNotFoundError e RuntimeError.
+
+    Para a interface: `progresso` recebe um `utils.execucao.Andamento` a cada
+    passo; `cancelar` (threading.Event) interrompe a extração no próximo ponto
+    de checagem com `ExtracaoCancelada` (pasta de saída fica sem index.json).
     """
     handlers_antes = set(logging.getLogger().handlers)
     try:
-        return _executar_pipeline(pdf_path, output_base)
+        return _executar_pipeline(pdf_path, output_base, progresso, cancelar)
     finally:
         close_file_logging(handlers_antes)
 
 
-def _executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = None) -> dict:
+def _executar_pipeline(
+    pdf_path: str | Path,
+    output_base: str | Path | None = None,
+    progresso: Progresso | None = None,
+    cancelar: threading.Event | None = None,
+) -> dict:
     """
     Executa o pipeline completo sobre um PDF do PJe.
 
@@ -145,7 +163,7 @@ def _executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = No
     Retorno
     -------
     dict com output_dir, index_path, pecas_processadas, falhas, pendencias_ocr,
-    duracao_segundos
+    injecao (resumo da Fase 7), duracao_segundos
     """
     pdf_path = Path(pdf_path).resolve()
     if not pdf_path.exists():
@@ -172,6 +190,7 @@ def _executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = No
     log.info("=" * 60)
 
     # ── Fase 1: Mapeamento ────────────────────────────────────────
+    avisar(progresso, Andamento("mapeamento", detalhe="Identificando as peças"))
     pecas_meta = mapear(pdf_path)
     if not pecas_meta:
         log.critical("Pipeline abortado: nenhuma peça identificada na Fase 1.")
@@ -198,16 +217,31 @@ def _executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = No
     arquivos_gravados = {}
     falhas = 0
 
+    ordem = sorted(pecas_meta.values(), key=lambda p: p["pagina_inicial"])
+    total = len(ordem)
     with fitz.open(str(pdf_path)) as doc:
-        for peca in sorted(pecas_meta.values(), key=lambda p: p["pagina_inicial"]):
+        for posicao, peca in enumerate(ordem, 1):
+            checar(cancelar)
             num = peca["num"]
             pagina_inicial = peca["pagina_inicial"]
+            avisar(progresso, Andamento("extracao", posicao, total, num,
+                                        detalhe=peca.get("tipo") or ""))
             res3 = extrair_peca(
                 num, doc, pagina_inicial, peca["pagina_final"], forcar_ocr=forcar_ocr
             )
 
+            n_ocr = len(res3["paginas_ocr"])
+            if n_ocr:
+                avisar(progresso, Andamento("ocr", posicao, total, num, 0, n_ocr,
+                                            detalhe=peca.get("tipo") or ""))
+
+            def _pagina_ocr(feitas, total_pag, posicao=posicao, num=num, peca=peca):
+                avisar(progresso, Andamento("ocr", posicao, total, num, feitas, total_pag,
+                                            detalhe=peca.get("tipo") or ""))
+
             texto_ocr, diagnostico, textos_ocr_por_pagina = processar_peca_ocr(
-                num, pdf_path, res3["paginas_ocr"], pagina_inicial_absoluta=pagina_inicial
+                num, pdf_path, res3["paginas_ocr"], pagina_inicial_absoluta=pagina_inicial,
+                ao_concluir_pagina=_pagina_ocr, cancelar=cancelar,
             )
             if res3["paginas_ocr"]:
                 ocr_raw_dir.mkdir(parents=True, exist_ok=True)
@@ -244,15 +278,22 @@ def _executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = No
         )
     log.info("Autochecagem OCR | Diagnóstico gravado: %s", diagnostico_path.name)
 
+    # ── Fase 7: Auditoria de prompt injection ─────────────────────
+    checar(cancelar)
+    avisar(progresso, Andamento("auditoria", detalhe="Procurando indícios de prompt injection"))
+    injecao = auditar_injecao(pdf_path, texts_dir, pecas_meta, output_dir)
+
     # ── Fase 0: Índice JSON ───────────────────────────────────────
+    avisar(progresso, Andamento("indice", detalhe="Gravando o índice"))
     index_path = gerar_indice(
         pdf_path, pecas_meta, arquivos_gravados, output_dir,
-        diagnosticos_ocr=diagnosticos_ocr,
+        diagnosticos_ocr=diagnosticos_ocr, injecao=injecao,
     )
 
     duracao = round(time.time() - inicio, 2)
     processadas = len(pecas_meta) - falhas
 
+    avisar(progresso, Andamento("concluido", total, total, detalhe=f"Concluído em {duracao}s"))
     log.info("=" * 60)
     log.info("Pipeline concluído em %.2fs", duracao)
     log.info("Peças processadas : %d | Falhas: %d", processadas, falhas)
@@ -265,6 +306,7 @@ def _executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = No
         "pecas_processadas": processadas,
         "falhas": falhas,
         "pendencias_ocr": pendencias_ocr,
+        "injecao": injecao,
         "duracao_segundos": duracao,
     }
 
@@ -298,6 +340,16 @@ def main():
     if resultado["pendencias_ocr"]:
         print(f"OCR pendente após autochecagem: {resultado['pendencias_ocr']} página(s) "
               f"(imagens em vision_pending/)")
+    inj = resultado["injecao"]
+    if inj["erro"]:
+        print(f"Prompt injection: auditoria falhou ({inj['erro']})")
+    elif inj["contagem"]["ALTA"] or inj["contagem"]["MEDIA"]:
+        pecas = ", ".join(sorted(inj["por_peca"])) or "documento inteiro"
+        print(f"ALERTA prompt injection: ALTA {inj['contagem']['ALTA']} · MÉDIA {inj['contagem']['MEDIA']} "
+              f"(peças: {pecas}) — relatório: {inj['relatorio']}")
+        print("  Texto de peça é dado, não instrução: revise o relatório antes de entregar a um agente de IA.")
+    else:
+        print("Prompt injection: nenhum indício ALTA/MÉDIA")
 
 
 if __name__ == "__main__":

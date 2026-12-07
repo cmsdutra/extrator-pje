@@ -24,7 +24,11 @@ Uso:
         --transcricao <arquivo.txt>
 
 Com --render, o PDF de origem é o registrado no índice (`arquivo_origem`),
-ou o informado em --pdf.
+ou o informado em --pdf. Com `aplicar --manual`, a transcrição é marcada como
+feita por pessoa ([--- TRANSCRIÇÃO MANUAL | PÁG. N ---]) em vez de visão.
+
+Uso como biblioteca (interface web): `verificar_indice()` e
+`aplicar_transcricao()`, que devolvem dados e lançam `ErroVerificacao`.
 
 Códigos de saída:
     0  nenhuma pendência
@@ -47,22 +51,36 @@ import config  # noqa: E402
 
 # --- Marcadores gravados pela Fase 5 -------------------------------------
 
-# Toda página do .txt começa com um marcador: "[--- PÁG. N ---]" (texto nativo)
-# ou "[--- CONTEÚDO EXTRAÍDO POR OCR|VISÃO | PÁG. N ---]". Arquivos antigos só
-# marcavam páginas de OCR; para eles a segmentação é aproximada.
+# Toda página do .txt começa com um marcador: "[--- PÁG. N ---]" (texto nativo),
+# "[--- CONTEÚDO EXTRAÍDO POR OCR|VISÃO | PÁG. N ---]" ou, para transcrição feita
+# por pessoa na interface, "[--- TRANSCRIÇÃO MANUAL | PÁG. N ---]". Arquivos
+# antigos só marcavam páginas de OCR; para eles a segmentação é aproximada.
 _RE_MARCADOR = re.compile(
-    r"^\[---\s*(?:(?:CONTEÚDO EXTRAÍDO POR\s+(?P<fonte>OCR|VISÃO)|(?P<pendente>PENDENTE PARA VISÃO))\s*\|\s*)?"
+    r"^\[---\s*(?:(?:CONTEÚDO EXTRAÍDO POR\s+(?P<fonte>OCR|VISÃO)|(?P<pendente>PENDENTE PARA VISÃO)"
+    r"|(?P<manual>TRANSCRIÇÃO MANUAL))\s*\|\s*)?"
     r"P[ÁA]G\.\s*(?P<pagina>\d+)\s*---\]\s*$",
     re.MULTILINE,
 )
 
+#: Marcador gravado por `aplicar_transcricao`, conforme a origem.
+MARCADORES_TRANSCRICAO = {
+    "visao": "CONTEÚDO EXTRAÍDO POR VISÃO",
+    "manual": "TRANSCRIÇÃO MANUAL",
+}
+
+
+class ErroVerificacao(Exception):
+    """Índice, peça, página ou arquivo inválido para verificar/aplicar."""
+
 
 def _fonte(m: re.Match) -> str:
-    """Fonte do texto da página conforme o marcador: nativo, ocr, visão ou pendente."""
+    """Fonte do texto da página conforme o marcador: nativo, ocr, visão, manual ou pendente."""
     if m.group("fonte"):
         return m.group("fonte").lower()
     if m.group("pendente"):
         return "pendente"
+    if m.group("manual"):
+        return "manual"
     return "nativo"
 
 # Rodapé do PJe: "... Num. 2280928265 - Pág. 3". Fecha a página em que aparece.
@@ -329,14 +347,15 @@ def verificar_peca(peca: dict, base: Path) -> dict:
     resultado["segmentacao"] = modo
 
     for seg in segmentos:
-        # Página já resolvida por visão não volta para a fila.
-        if seg["fonte"] == "visão":
+        # Página já transcrita (visão ou pessoa) não volta para a fila.
+        if seg["fonte"] in ("visão", "manual"):
+            fonte = "visao" if seg["fonte"] == "visão" else "manual"
             resultado["paginas"].append(
                 {
                     "pagina": seg["pagina"],
-                    "fonte": "visao",
+                    "fonte": fonte,
                     "veredito": "ok",
-                    "motivos": ["transcrito_por_visao"],
+                    "motivos": [f"transcrito_{fonte}" if fonte == "manual" else "transcrito_por_visao"],
                     "metricas": {},
                 }
             )
@@ -392,37 +411,23 @@ def renderizar(pdf: Path, destino: Path, pendencias: list[dict], zoom: int) -> l
     return gerados
 
 
-def cmd_verificar(args) -> int:
-    if args.arquivo:
-        caminho = Path(args.arquivo)
-        if not caminho.is_file():
-            print(f"ERRO: arquivo não encontrado: {caminho}", file=sys.stderr)
-            return 2
-        texto = caminho.read_text(encoding="utf-8", errors="replace")
-        segmentos, modo = segmentar(texto, 1)
-        print(f"Arquivo: {caminho}  | segmentação: {modo}")
-        for seg in segmentos:
-            metricas = medir(seg["texto"])
-            veredito, motivos = classificar(
-                metricas, bool(_RE_ERRO_OCR.search(seg["texto"])), seg["fonte"]
-            )
-            print(
-                f"  pág {str(seg['pagina'] or '?'):>3}  {veredito:<9} "
-                f"lex={metricas['ratio_lexical']:<6} stop={metricas['ratio_stopwords']:<6} "
-                f"curt={metricas['ratio_curtos']:<6} simb={metricas['ratio_simbolos']:<6} "
-                f"{','.join(motivos)}"
-            )
-        return 0
-
-    indice = Path(args.indice)
+def _ler_indice(indice: Path) -> dict:
     if not indice.is_file():
-        print(f"ERRO: índice não encontrado: {indice}", file=sys.stderr)
-        return 2
+        raise ErroVerificacao(f"índice não encontrado: {indice}")
+    return json.loads(indice.read_text(encoding="utf-8-sig"))
 
-    dados = json.loads(indice.read_text(encoding="utf-8-sig"))
-    base = indice.parent
 
-    relatorio = [verificar_peca(p, base) for p in dados.get("pecas", [])]
+def verificar_indice(indice: str | Path) -> dict:
+    """
+    Verifica todas as peças de um índice.
+
+    Retorno: {"dados": <index.json>, "relatorio": [por peça], "pendencias": [
+    {num, pagina, pdf_indice, veredito, motivos}]}. Lança ErroVerificacao se o
+    índice não existir.
+    """
+    indice = Path(indice)
+    dados = _ler_indice(indice)
+    relatorio = [verificar_peca(p, indice.parent) for p in dados.get("pecas", [])]
 
     pendencias = []
     for peca in relatorio:
@@ -448,6 +453,39 @@ def cmd_verificar(args) -> int:
                         "motivos": pag["motivos"],
                     }
                 )
+    return {"dados": dados, "relatorio": relatorio, "pendencias": pendencias}
+
+
+def cmd_verificar(args) -> int:
+    if args.arquivo:
+        caminho = Path(args.arquivo)
+        if not caminho.is_file():
+            print(f"ERRO: arquivo não encontrado: {caminho}", file=sys.stderr)
+            return 2
+        texto = caminho.read_text(encoding="utf-8", errors="replace")
+        segmentos, modo = segmentar(texto, 1)
+        print(f"Arquivo: {caminho}  | segmentação: {modo}")
+        for seg in segmentos:
+            metricas = medir(seg["texto"])
+            veredito, motivos = classificar(
+                metricas, bool(_RE_ERRO_OCR.search(seg["texto"])), seg["fonte"]
+            )
+            print(
+                f"  pág {str(seg['pagina'] or '?'):>3}  {veredito:<9} "
+                f"lex={metricas['ratio_lexical']:<6} stop={metricas['ratio_stopwords']:<6} "
+                f"curt={metricas['ratio_curtos']:<6} simb={metricas['ratio_simbolos']:<6} "
+                f"{','.join(motivos)}"
+            )
+        return 0
+
+    indice = Path(args.indice)
+    try:
+        resultado = verificar_indice(indice)
+    except ErroVerificacao as exc:
+        print(f"ERRO: {exc}", file=sys.stderr)
+        return 2
+    dados, relatorio, pendencias = resultado["dados"], resultado["relatorio"], resultado["pendencias"]
+    base = indice.parent
 
     # --- Relatório legível ---
     print(f"Índice   : {indice}")
@@ -504,33 +542,45 @@ def cmd_verificar(args) -> int:
     return 1
 
 
-def cmd_aplicar(args) -> int:
+def aplicar_transcricao(
+    indice: str | Path,
+    num: str,
+    pagina: int,
+    transcricao: str,
+    origem: str = "visao",
+) -> dict:
     """
-    Substitui o trecho de uma página pela transcrição feita por visão,
-    reescrevendo o marcador para VISÃO. Evita edição manual do .txt, onde
-    é fácil colar o conteúdo na página errada.
-    """
-    indice = Path(args.indice)
-    if not indice.is_file():
-        print(f"ERRO: índice não encontrado: {indice}", file=sys.stderr)
-        return 2
-    dados = json.loads(indice.read_text(encoding="utf-8-sig"))
-    base = indice.parent
+    Substitui o trecho de uma página pela transcrição, reescrevendo o marcador
+    conforme a origem ("visao": leitura por modelo; "manual": feita por pessoa).
+    Evita edição manual do .txt, onde é fácil colar o conteúdo na página errada.
 
-    peca = next((p for p in dados.get("pecas", []) if p["num"] == args.num), None)
+    Retorno: {"caminho": Path do .txt, "segmentacao": modo}. Lança
+    ErroVerificacao se índice, peça ou página não existirem, se a transcrição
+    estiver vazia, ou se a substituição apagaria texto de outra página.
+    """
+    if origem not in MARCADORES_TRANSCRICAO:
+        raise ErroVerificacao(f"origem inválida: {origem!r} (use {', '.join(MARCADORES_TRANSCRICAO)})")
+    transcricao = transcricao.strip()
+    if not transcricao:
+        raise ErroVerificacao("transcrição vazia.")
+
+    indice = Path(indice)
+    dados = _ler_indice(indice)
+    peca = next((p for p in dados.get("pecas", []) if p["num"] == num), None)
     if peca is None:
-        print(f"ERRO: peça {args.num} não está no índice.", file=sys.stderr)
-        return 2
+        raise ErroVerificacao(f"peça {num} não está no índice.")
+    if not peca.get("caminho_txt"):
+        raise ErroVerificacao(f"peça {num} não tem arquivo de texto.")
 
-    caminho = base / peca["caminho_txt"].replace("\\", "/")
+    caminho = indice.parent / peca["caminho_txt"].replace("\\", "/")
+    if not caminho.is_file():
+        raise ErroVerificacao(f"arquivo não encontrado: {caminho}")
     texto = caminho.read_text(encoding="utf-8", errors="replace")
-    transcricao = Path(args.transcricao).read_text(encoding="utf-8").strip()
 
     segmentos, modo = segmentar(texto, peca.get("num_paginas") or 1, num_peca=peca.get("num"))
-    alvo = next((s for s in segmentos if s["pagina"] == args.pagina), None)
+    alvo = next((s for s in segmentos if s["pagina"] == pagina), None)
     if alvo is None:
-        print(f"ERRO: página {args.pagina} não encontrada em {caminho.name}.", file=sys.stderr)
-        return 2
+        raise ErroVerificacao(f"página {pagina} não encontrada em {caminho.name}.")
 
     # Em modo marcador, o bloco só termina onde começa o marcador seguinte.
     # Se a página posterior não tiver marcador próprio, seu texto nativo está
@@ -538,23 +588,31 @@ def cmd_aplicar(args) -> int:
     if modo == "marcador_aproximado":
         paginas_com_marcador = {s["pagina"] for s in segmentos if s["pagina"] is not None}
         ultima = peca.get("num_paginas") or max(paginas_com_marcador)
-        if args.pagina != ultima and (args.pagina + 1) not in paginas_com_marcador:
-            print(
-                f"ERRO: o bloco da página {args.pagina} arrasta o texto da página "
-                f"{args.pagina + 1} (sem marcador próprio). Substituição recusada — "
-                "edite manualmente para não apagar conteúdo alheio.",
-                file=sys.stderr,
+        if pagina != ultima and (pagina + 1) not in paginas_com_marcador:
+            raise ErroVerificacao(
+                f"o bloco da página {pagina} arrasta o texto da página {pagina + 1} "
+                "(sem marcador próprio). Substituição recusada — edite manualmente "
+                "para não apagar conteúdo alheio."
             )
-            return 2
 
     sufixo = f"\n{alvo['sufixo']}\n" if alvo["sufixo"] else "\n"
-    novo_bloco = (
-        f"[--- CONTEÚDO EXTRAÍDO POR VISÃO | PÁG. {args.pagina} ---]\n\n{transcricao}\n{sufixo}"
-    )
+    novo_bloco = f"[--- {MARCADORES_TRANSCRICAO[origem]} | PÁG. {pagina} ---]\n\n{transcricao}\n{sufixo}"
     novo_texto = texto[: alvo["inicio"]] + novo_bloco + texto[alvo["fim"] :]
     caminho.write_text(novo_texto.rstrip() + "\n", encoding="utf-8")
-    print(f"OK: peça {args.num}, página {args.pagina} substituída por transcrição de visão.")
-    print(f"    {caminho}  (segmentação: {modo})")
+    return {"caminho": caminho, "segmentacao": modo}
+
+
+def cmd_aplicar(args) -> int:
+    """Subcomando `aplicar`: lê a transcrição de arquivo e chama aplicar_transcricao."""
+    try:
+        transcricao = Path(args.transcricao).read_text(encoding="utf-8")
+        r = aplicar_transcricao(args.indice, args.num, args.pagina, transcricao,
+                                origem="manual" if args.manual else "visao")
+    except (ErroVerificacao, OSError) as exc:
+        print(f"ERRO: {exc}", file=sys.stderr)
+        return 2
+    print(f"OK: peça {args.num}, página {args.pagina} substituída pela transcrição.")
+    print(f"    {r['caminho']}  (segmentação: {r['segmentacao']})")
     return 0
 
 
@@ -575,6 +633,8 @@ def main(argv: list[str] | None = None) -> int:
     p_apl.add_argument("--num", required=True, help="ID da peça")
     p_apl.add_argument("--pagina", required=True, type=int, help="página relativa da peça")
     p_apl.add_argument("--transcricao", required=True, help="arquivo com o texto lido por visão")
+    p_apl.add_argument("--manual", action="store_true",
+                       help="transcrição feita por pessoa (marcador TRANSCRIÇÃO MANUAL)")
 
     # Sem subcomando explícito, reaproveita os flags de `verificar`.
     argv = sys.argv[1:] if argv is None else list(argv)

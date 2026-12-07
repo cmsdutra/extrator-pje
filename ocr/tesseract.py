@@ -12,6 +12,17 @@ Requisitos de sistema
 Binário `tesseract` com os idiomas `por` (texto) e `osd` (orientação). Na
 falta, é lançado `TesseractIndisponivel` com a instrução de instalação: OCR
 sem esses dados daria texto errado em silêncio.
+
+Onde o programa é procurado, nesta ordem (`localizar`):
+  1. variável de ambiente `EXTRATOR_TESSERACT` (caminho do executável);
+  2. pasta `tesseract/` ao lado do executável empacotado (PyInstaller), ou da
+     raiz do projeto: é o Tesseract embutido no instalador do Windows. Os
+     idiomas dela (`tesseract/tessdata/`) são usados via `TESSDATA_PREFIX`;
+  3. `PATH`;
+  4. instalações padrão do Windows.
+
+No Windows, toda execução usa `CREATE_NO_WINDOW`: num programa sem console (a
+interface empacotada), cada chamada abriria uma janela de terminal.
 """
 
 from __future__ import annotations
@@ -47,9 +58,49 @@ class TesseractIndisponivel(RuntimeError):
     """Programa ou idioma do Tesseract ausente nesta máquina."""
 
 
+#: Flags de subprocess: sem janela de console no Windows.
+_FLAGS = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+
+
+def _pasta_do_programa() -> Path:
+    """Pasta do executável empacotado (PyInstaller) ou raiz do projeto."""
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).parent
+    return Path(__file__).resolve().parent.parent
+
+
+def _embutido() -> Path | None:
+    """Executável do Tesseract embutido em `tesseract/`, se houver."""
+    nome = "tesseract.exe" if sys.platform == "win32" else "tesseract"
+    candidato = _pasta_do_programa() / "tesseract" / nome
+    return candidato if candidato.is_file() else None
+
+
+def _ambiente() -> dict[str, str]:
+    """Ambiente das execuções: 1 thread por execução e, no embutido, os idiomas dele."""
+    env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
+    embutido = _embutido()
+    if embutido and localizar() == str(embutido) and "TESSDATA_PREFIX" not in os.environ:
+        env["TESSDATA_PREFIX"] = str(embutido.parent / "tessdata")
+    return env
+
+
+def _rodar(argumentos: list[str], timeout: int) -> subprocess.CompletedProcess:
+    return subprocess.run([localizar(), *argumentos], capture_output=True, text=True,
+                          timeout=timeout, env=_ambiente(), creationflags=_FLAGS)
+
+
 @lru_cache(maxsize=None)
 def localizar() -> str:
-    """Caminho do executável do Tesseract (PATH ou instalação padrão do Windows)."""
+    """Caminho do executável do Tesseract (ver ordem de busca no topo do módulo)."""
+    informado = os.environ.get("EXTRATOR_TESSERACT")
+    if informado:
+        if Path(informado).is_file():
+            return informado
+        raise TesseractIndisponivel(f"EXTRATOR_TESSERACT aponta para arquivo inexistente: {informado}")
+    embutido = _embutido()
+    if embutido:
+        return str(embutido)
     no_path = shutil.which("tesseract")
     if no_path:
         return no_path
@@ -63,7 +114,7 @@ def localizar() -> str:
 @lru_cache(maxsize=None)
 def idiomas() -> frozenset[str]:
     """Idiomas instalados (inclui `osd`, se houver)."""
-    saida = subprocess.run([localizar(), "--list-langs"], capture_output=True, text=True, timeout=30)
+    saida = _rodar(["--list-langs"], 30)
     linhas = (saida.stdout + saida.stderr).splitlines()
     return frozenset(l.strip() for l in linhas if l.strip() and " " not in l.strip())
 
@@ -99,10 +150,8 @@ def _executar(img: Image.Image, argumentos: list[str], timeout: int) -> tuple[Pa
     png = Path(pasta.name) / "pagina.png"
     img.save(png)
     base = Path(pasta.name) / "saida"
-    # 1 thread por execução: o paralelismo vem de rodar várias páginas ao mesmo tempo.
-    env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
-    proc = subprocess.run([localizar(), str(png), str(base), *argumentos],
-                          capture_output=True, text=True, timeout=timeout, env=env)
+    # 1 thread por execução (_ambiente): o paralelismo vem de rodar várias páginas ao mesmo tempo.
+    proc = _rodar([str(png), str(base), *argumentos], timeout)
     return base, proc, pasta
 
 

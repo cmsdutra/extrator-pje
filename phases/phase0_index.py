@@ -25,6 +25,7 @@ Schema de cada entrada:
   "metodo_identificacao": str,  // "toc" | "varredura"
   "caminho_txt":         str | null,  // relativo ao diretório do índice
   "processo":            str | null,  // número do processo raiz
+  "indicios_injecao":    {"ALTA": int, "MEDIA": int}  // achados de prompt injection
 }
 
 O índice é atualizado incrementalmente: re-execuções preservam entradas
@@ -76,6 +77,7 @@ def gerar(
     arquivos_gravados: dict,
     output_dir: Path,
     diagnosticos_ocr: dict | None = None,
+    injecao: dict | None = None,
 ) -> Path:
     """
     Gera ou atualiza index.json no diretório de saída da extração.
@@ -88,6 +90,7 @@ def gerar(
     output_dir       : diretório raiz desta extração (ex: /saidas/1012192_20260327/)
     diagnosticos_ocr : dict opcional com a autochecagem de OCR por peça; usado
                        apenas para registrar a referência a ocr_autocheck.json
+    injecao          : resumo da Fase 7 (auditoria de prompt injection)
 
     Retorno
     -------
@@ -136,6 +139,9 @@ def gerar(
             "metodo_identificacao": peca.get("metodo_identificacao"),
             "caminho_txt": caminho_relativo,
             "processo": meta_doc["processo"],
+            # Achados ALTA/MÉDIA de prompt injection nesta peça (Fase 7); a Fase 6
+            # prefixa um aviso ao texto entregue ao agente quando há algum.
+            "indicios_injecao": (injecao or {}).get("por_peca", {}).get(num, {"ALTA": 0, "MEDIA": 0}),
         }
 
         for campo in ("tipo", "data", "caminho_txt"):
@@ -154,6 +160,8 @@ def gerar(
         "assunto": meta_doc["assunto"],
         "arquivo_origem": str(Path(pdf_path).resolve()),
         "ocr_autocheck": "ocr_autocheck.json" if diagnosticos_ocr else None,
+        "injecao": ({k: injecao[k] for k in ("relatorio", "dados", "contagem", "erro")}
+                    if injecao else None),
         "total_pecas": len(pecas_indexadas),
         "pecas": pecas_indexadas,
     }
