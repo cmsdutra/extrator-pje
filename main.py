@@ -42,7 +42,7 @@ from config import VERIF_RENDER_ZOOM
 from logger import close_file_logging, configure_file_logging, get_logger
 from phases.phase0_index import gerar as gerar_indice
 from phases.phase1_mapping import executar as mapear
-from phases.phase3_extract import extrair_peca
+from phases.phase3_extract import extrair_peca, restaurar_reserva_nativa
 from phases.phase4_ocr import processar_peca_ocr
 from phases.phase5_persist import gravar_peca
 from phases.phase7_injecao import executar as auditar_injecao
@@ -243,6 +243,10 @@ def _executar_pipeline(
                 num, pdf_path, res3["paginas_ocr"], pagina_inicial_absoluta=pagina_inicial,
                 ao_concluir_pagina=_pagina_ocr, cancelar=cancelar,
             )
+            restauradas = restaurar_reserva_nativa(res3, diagnostico, textos_ocr_por_pagina)
+            if restauradas:
+                log.info("Peça %s | OCR sem resultado em %s; mantido o texto nativo",
+                         num, [i + 1 for i in restauradas])
             if res3["paginas_ocr"]:
                 ocr_raw_dir.mkdir(parents=True, exist_ok=True)
                 (ocr_raw_dir / f"{num}.txt").write_text(texto_ocr, encoding="utf-8")
