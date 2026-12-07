@@ -43,6 +43,15 @@ MIN_USEFUL_WORDS = 20
 # Cobertura aproximada de imagem acima da qual uma página com pouco texto útil
 # deve ser tratada como falso positivo de extração nativa e enviada para OCR.
 MIN_IMAGE_COVERAGE_FOR_OCR = 0.25
+# Linha repetida (dígitos ignorados) em pelo menos esta fração das páginas de
+# uma peça é cabeçalho/rodapé/carimbo de documento digital (ex.: certidão da
+# junta comercial, "documento gerado pelo usuário...") e não conta como texto
+# útil na triagem. Só vale para peças com 2+ páginas e linhas com 8+ caracteres.
+REPETICAO_MIN_FRACAO = 0.6
+# Imagem cobrindo a página (>= MIN_IMAGE_COVERAGE_FOR_OCR) com menos que isto
+# de palavras nativas SOBRE ela: o conteúdo da imagem nunca foi lido (o texto
+# nativo é só carimbo/margem). A página vai para OCR mesmo com texto suficiente.
+MIN_PALAVRAS_SOBRE_IMAGEM = 20
 
 # --- Fase 4: OCR (pacote local ocr/) ---
 # Cascata = DPI × pré-processamento × psm, nesta ordem. A primeira estratégia

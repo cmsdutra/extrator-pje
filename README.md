@@ -611,8 +611,10 @@ PDF do PJe
 ┌─────────────────────────────────────────────────────────────────┐
 │  Fase 3 — Extração Nativa + Triagem                             │
 │  O PDF é aberto uma vez; cada peça é um intervalo de páginas.   │
-│  Mede o texto útil (sem cabeçalhos/rodapés do PJe) e quanto da  │
-│  página é imagem. Texto nativo bom nunca é descartado: página   │
+│  Mede o texto útil (sem cabeçalhos/rodapés do PJe nem linhas    │
+│  repetidas nas páginas da peça, como carimbo de junta) e quanto │
+│  da página é imagem. Imagem grande sem texto nativo sobre ela   │
+│  vai para OCR (se o OCR falhar, volta o texto nativo). Página   │
 │  sem imagem nem desenho não vai para OCR.                       │
 │  Saída: texto por página, páginas para OCR, diagnóstico         │
 └──────────────────┬──────────────────┬───────────────────────────┘
@@ -734,6 +736,8 @@ os módulos de fase para calibrar o comportamento do sistema.
 | `MIN_USEFUL_ALPHANUM_CHARS` | `120` | Mínimo de caracteres úteis, sem cabeçalhos/rodapés, para texto nativo sólido |
 | `MIN_USEFUL_WORDS` | `20` | Mínimo de palavras úteis para texto nativo sólido |
 | `MIN_IMAGE_COVERAGE_FOR_OCR` | `0.25` | Fração da página coberta por imagem a partir da qual pouco texto indica página escaneada |
+| `REPETICAO_MIN_FRACAO` | `0.6` | Linha presente nesta fração das páginas da peça é cabeçalho/rodapé/carimbo e não conta como texto útil |
+| `MIN_PALAVRAS_SOBRE_IMAGEM` | `20` | Abaixo disto de palavras nativas sobre a imagem, o conteúdo da imagem é tido como não lido e a página vai para OCR |
 | `OCR_RETRY_DPI_VALUES` | `(300, 400, 250)` | Resoluções testadas na cascata de OCR, em ordem |
 | `OCR_PREPROCESSING_MODES` | `("original", "grayscale_autocontrast", "binary")` | Pré-processamentos testados em cada resolução |
 | `OCR_TESSERACT_PSM_VALUES` | `(6, 3, 11)` | Modos de segmentação do Tesseract testados |
