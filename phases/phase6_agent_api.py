@@ -192,7 +192,7 @@ def buscar_pecas(
     -------
     Lista de metadados das peças que satisfazem os filtros.
     """
-    from datetime import datetime
+    from datetime import datetime, timedelta
 
     pecas = listar_pecas(index_path)
     resultado = []
@@ -209,8 +209,9 @@ def buscar_pecas(
                     if data_peca < d_ini:
                         continue
                 if data_fim:
-                    d_fim = datetime.strptime(data_fim, "%d/%m/%Y")
-                    if data_peca > d_fim:
+                    # Inclusivo: "até 31/08" aceita peça juntada em 31/08 às 10:00.
+                    d_fim = datetime.strptime(data_fim, "%d/%m/%Y") + timedelta(days=1)
+                    if data_peca >= d_fim:
                         continue
             except ValueError:
                 pass  # data malformada — não filtrar

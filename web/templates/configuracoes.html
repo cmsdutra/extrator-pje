@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block titulo %}Configurações{% endblock %}
+{% block conteudo %}
+<h1>Configurações</h1>
+
+<section class="cartao">
+  <h2>Pasta de saída</h2>
+  <p class="discreto">Onde as extrações são gravadas e procuradas. Vazio = padrão (<code>{{ padrao }}</code>).</p>
+  <form method="post" class="formulario">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Caminho completo
+      <input type="text" name="pasta_saida" value="{{ cfg.pasta_saida }}" placeholder="{{ padrao }}" size="60">
+    </label>
+    <button type="submit">Salvar</button>
+  </form>
+  <p class="discreto">Em uso: <code>{{ cfg.saida }}</code></p>
+</section>
+
+<section class="cartao">
+  <h2>OCR (Tesseract)</h2>
+  {% if tesseract.ok %}
+    <p><span class="selo selo-ok">pronto</span> {{ tesseract.mensagem }}</p>
+  {% else %}
+    <p><span class="selo selo-erro">indisponível</span> {{ tesseract.mensagem }}</p>
+    <p class="discreto">Sem o Tesseract a extração funciona, mas páginas escaneadas ficam pendentes.</p>
+  {% endif %}
+  {% if tesseract.caminho %}<p class="discreto">Programa: <code>{{ tesseract.caminho }}</code> · idiomas: {{ tesseract.idiomas|join(", ") }}</p>{% endif %}
+</section>
+
+<section class="cartao">
+  <h2>Sobre</h2>
+  <p>Extrator PJe {{ versao }}. Roda só neste computador: nenhum documento é enviado para fora.</p>
+  <p class="discreto">Configurações em <code>{{ arquivo_config }}</code></p>
+</section>
+{% endblock %}

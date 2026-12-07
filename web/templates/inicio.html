@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block titulo %}Extrações{% endblock %}
+{% block conteudo %}
+<h1>Extrações</h1>
+<p class="discreto">Pasta de saída: <code>{{ pasta_saida }}</code> · <a href="{{ url_for('configuracoes') }}">alterar</a></p>
+
+{% if not extracoes %}
+  <div class="vazio">
+    <p>Nenhuma extração encontrada nesta pasta.</p>
+    <p class="discreto">Extrações feitas pela linha de comando aparecem aqui se forem gravadas nesta pasta
+      (<code>python main.py processo.pdf --output "{{ pasta_saida }}"</code>).</p>
+  </div>
+{% else %}
+<table class="tabela">
+  <thead>
+    <tr><th>Processo</th><th>Extraído em</th><th class="num">Peças</th><th class="num">Páginas pendentes</th><th>Prompt injection</th></tr>
+  </thead>
+  <tbody>
+  {% for e in extracoes %}
+    <tr>
+      <td><a href="{{ url_for('extracao', id_=e.id) }}">{{ e.processo }}</a>
+        {% if not e.completa %}<span class="selo selo-neutro">incompleta</span>{% endif %}
+        {% if e.erro_leitura %}<span class="selo selo-erro">{{ e.erro_leitura }}</span>{% endif %}</td>
+      <td>{{ e.criada_em|data_hora }}</td>
+      <td class="num">{{ e.total_pecas if e.completa else "—" }}</td>
+      <td class="num">{% if e.pendencias_ocr %}<span class="selo selo-atencao">{{ e.pendencias_ocr }}</span>{% elif e.completa %}0{% else %}—{% endif %}</td>
+      <td>{% if e.alerta_injecao %}<a class="selo selo-erro" href="{{ url_for('injecao', id_=e.id) }}">ALTA {{ e.injecao.ALTA }} · MÉDIA {{ e.injecao.MEDIA }}</a>{% elif e.completa %}<span class="discreto">nenhum indício</span>{% else %}—{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

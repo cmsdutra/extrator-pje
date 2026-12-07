@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block titulo %}{{ resumo.processo }}{% endblock %}
+{% block conteudo %}
+<p class="migalha"><a href="{{ url_for('inicio') }}">Extrações</a> ›</p>
+<h1>{{ resumo.processo }} <span class="selo selo-neutro">incompleta</span></h1>
+<p>Esta extração foi interrompida (erro ou cancelamento) e não tem índice. O log mostra até onde chegou.</p>
+<div class="acoes">
+  <a class="botao" href="{{ url_for('log', id_=resumo.id) }}">Ver log</a>
+  <form method="post" action="{{ url_for('abrir_pasta', id_=resumo.id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <input type="hidden" name="voltar" value="{{ url_for('extracao', id_=resumo.id) }}">
+    <button type="submit">Abrir pasta</button>
+  </form>
+</div>
+{% endblock %}

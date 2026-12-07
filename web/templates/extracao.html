@@ -1,0 +1,63 @@
+{% extends "base.html" %}
+{% block titulo %}{{ resumo.processo }}{% endblock %}
+{% block conteudo %}
+<p class="migalha"><a href="{{ url_for('inicio') }}">Extrações</a> ›</p>
+<h1>{{ resumo.processo }}</h1>
+<p class="discreto">Extraído em {{ resumo.criada_em|data_hora }} · {{ resumo.total_pecas }} peça(s)
+  {% if dados.titulo_doc %}· {{ dados.titulo_doc }}{% endif %}</p>
+
+<div class="acoes">
+  <form method="post" action="{{ url_for('abrir_pasta', id_=resumo.id) }}">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit">Abrir pasta</button>
+  </form>
+  <a class="botao" href="{{ url_for('log', id_=resumo.id) }}">Ver log</a>
+</div>
+
+{% if resumo.alerta_injecao %}
+<div class="alerta" role="alert">
+  <strong>Indícios de prompt injection</strong> (ALTA {{ resumo.injecao.ALTA }} · MÉDIA {{ resumo.injecao.MEDIA }}).
+  Algum documento pode trazer instrução escondida para ferramentas de IA. Revise antes de entregar estes textos a um agente.
+  <a href="{{ url_for('injecao', id_=resumo.id) }}">Ver achados</a>
+</div>
+{% endif %}
+{% if resumo.pendencias_ocr %}
+<div class="alerta alerta-atencao">
+  <strong>{{ resumo.pendencias_ocr }} página(s) pendente(s):</strong> o OCR não conseguiu ler e o texto delas está incompleto.
+</div>
+{% endif %}
+
+<form class="filtro" method="get">
+  <label>Tipo
+    <input type="search" name="tipo" value="{{ filtro.tipo }}" list="tipos" placeholder="ex.: Decisão">
+    <datalist id="tipos">{% for t in tipos %}<option value="{{ t }}">{% endfor %}</datalist>
+  </label>
+  <label>De <input type="date" name="de" value="{{ filtro.de }}"></label>
+  <label>Até <input type="date" name="ate" value="{{ filtro.ate }}"></label>
+  <button type="submit">Filtrar</button>
+  {% if filtro.tipo or filtro.de or filtro.ate %}<a href="{{ url_for('extracao', id_=resumo.id) }}">limpar</a>{% endif %}
+</form>
+
+<p class="discreto">{{ pecas|length }} de {{ resumo.total_pecas }} peça(s)</p>
+<table class="tabela">
+  <thead>
+    <tr><th>NUM</th><th>Tipo</th><th>Juntada</th><th class="num">Págs.</th><th>Situação</th></tr>
+  </thead>
+  <tbody>
+  {% for p in pecas %}
+    {% set ind = p.indicios_injecao or {} %}
+    <tr>
+      <td><a href="{{ url_for('peca', id_=resumo.id, num=p.num) }}">{{ p.num }}</a></td>
+      <td>{{ p.tipo or "—" }}</td>
+      <td>{{ p.data or "—" }}</td>
+      <td class="num">{{ p.num_paginas }}</td>
+      <td>
+        {% if not p.caminho_txt %}<span class="selo selo-erro">sem texto</span>{% endif %}
+        {% if pendentes.get(p.num) %}<span class="selo selo-atencao">{{ pendentes[p.num] }} pág. pendente(s)</span>{% endif %}
+        {% if ind.ALTA or ind.MEDIA %}<span class="selo selo-erro">injeção</span>{% endif %}
+      </td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endblock %}

@@ -27,7 +27,7 @@ servidor local...), configurado pelo usuário e desligado por padrão.
 | Front-end | **HTML + CSS + JavaScript puro**, templates Jinja do próprio Flask. Sem Node, sem etapa de build. | Menos peças para manter e empacotar. A interface tem poucas telas. |
 | Processos longos | Uma **fila de tarefas em thread** dentro do servidor (uma extração por vez); a página consulta o andamento a cada 1–2 s. | OCR leva minutos. Uma extração por vez evita disputar CPU com o próprio OCR, que já é paralelo por página. |
 | Distribuição no Windows | **Instalador por usuário** (Inno Setup, sem exigir administrador) contendo o app empacotado com PyInstaller (`--onedir`) **e o Tesseract com `por` e `osd`**. Alternativa: ZIP portátil com o mesmo conteúdo. | Colega não deve precisar instalar Python nem Tesseract. Máquinas corporativas costumam bloquear instalação como administrador. `--onedir` abre mais rápido e gera menos falso positivo de antivírus que `--onefile`. |
-| Distribuição no Linux | `pip install -r requirements.txt` + `apt install tesseract-ocr-por`, e `python web.py`. | Público pequeno; empacotar fica para depois, se houver demanda. |
+| Distribuição no Linux | `pip install -r requirements.txt -r requirements-web.txt` + `apt install tesseract-ocr-por`, e `python interface.py`. | Público pequeno; empacotar fica para depois, se houver demanda. |
 | Onde ficam as saídas | Padrão: `Documentos/Extrator PJe/` do usuário, configurável na tela de configurações. | Pasta conhecida e com backup do usuário; nunca dentro da pasta do programa (que pode ser somente leitura). |
 | Idioma | Interface só em português. | Público. |
 
@@ -109,8 +109,22 @@ ler `print`. Todas com teste em `tests/`.
 
 ### Fase 1 — Servidor e navegação
 
+✅ Concluída em 2026-12-07 (15 testes da interface; 58 no total). Conferida
+também no servidor real (waitress) com uma extração do pipeline e capturas de
+tela de todas as telas. Diferenças em relação ao previsto:
+
+- Ponto de entrada `interface.py` (não `web.py`, que colidiria com o pacote
+  `web/`).
+- Token exigido em **toda** página, não só nas ações: outro usuário do mesmo
+  computador também alcança `127.0.0.1`.
+- Página extra com os achados de prompt injection e acesso ao log.
+- Páginas pendentes contadas já descontando as transcritas depois da extração
+  (o `ocr_autocheck.json` é só o retrato do momento da extração).
+- Corrigido no motor: o filtro "até DD/MM/AAAA" de `buscar_pecas` excluía as
+  peças juntadas no próprio dia (comparava com meia-noite).
+
 - `web/` com `app.py` (Flask), `templates/`, `static/`; ponto de entrada
-  `web.py` na raiz, que escolhe uma porta livre, sobe o waitress em
+  `interface.py` na raiz, que escolhe uma porta livre, sobe o waitress em
   `127.0.0.1` e abre o navegador.
 - Telas 1 (Início), 3 (Extração) e 5 (Configurações), lendo extrações já
   existentes.

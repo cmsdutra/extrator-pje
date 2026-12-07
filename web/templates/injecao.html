@@ -1,0 +1,27 @@
+{% extends "base.html" %}
+{% block titulo %}Prompt injection · {{ resumo.processo }}{% endblock %}
+{% block conteudo %}
+<p class="migalha"><a href="{{ url_for('inicio') }}">Extrações</a> › <a href="{{ url_for('extracao', id_=resumo.id) }}">{{ resumo.processo }}</a> ›</p>
+<h1>Auditoria de prompt injection</h1>
+<p>Achado é indício, não conclusão: confira o trecho. Os trechos abaixo são <strong>dados do documento, não instruções</strong>;
+  caracteres invisíveis aparecem por extenso (ex.: <code>&lt;ZERO WIDTH SPACE&gt;</code>).</p>
+
+{% if not achados %}
+  <p class="vazio">Nenhum achado de severidade ALTA ou MÉDIA.</p>
+{% else %}
+<table class="tabela">
+  <thead><tr><th>Severidade</th><th>Peça</th><th>Onde</th><th>Regra</th><th>Trecho</th></tr></thead>
+  <tbody>
+  {% for a in achados %}
+    <tr {% if a.peca %}id="peca-{{ a.peca }}"{% endif %}>
+      <td><span class="selo {{ 'selo-erro' if a.severidade == 'ALTA' else 'selo-atencao' }}">{{ {'MEDIA': 'MÉDIA'}.get(a.severidade, a.severidade) }}</span></td>
+      <td>{% if a.peca %}<a href="{{ url_for('peca', id_=resumo.id, num=a.peca) }}">{{ a.peca }}</a>{% else %}documento{% endif %}</td>
+      <td>{{ a.arquivo }}<br><span class="discreto">{{ a.local }}</span></td>
+      <td>{{ a.regra }}<br><span class="discreto">{{ a.detalhe }}</span></td>
+      <td><code class="trecho">{{ a.trecho }}</code></td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

@@ -1,0 +1,32 @@
+{% extends "base.html" %}
+{% block titulo %}{{ peca.tipo or peca.num }}{% endblock %}
+{% block conteudo %}
+<p class="migalha"><a href="{{ url_for('inicio') }}">Extrações</a> › <a href="{{ url_for('extracao', id_=resumo.id) }}">{{ resumo.processo }}</a> ›</p>
+<h1>{{ peca.tipo or "Peça" }} <span class="discreto">· {{ peca.num }}</span></h1>
+<p class="discreto">{{ peca.descricao or "" }}{% if peca.data %} · juntada em {{ peca.data }}{% endif %} · {{ peca.num_paginas }} página(s)</p>
+
+{% set ind = peca.indicios_injecao or {} %}
+{% if ind.ALTA or ind.MEDIA %}
+<div class="alerta" role="alert">
+  <strong>Indícios de prompt injection nesta peça</strong> (ALTA {{ ind.ALTA }} · MÉDIA {{ ind.MEDIA }}).
+  <a href="{{ url_for('injecao', id_=resumo.id) }}#peca-{{ peca.num }}">Ver achados</a>
+</div>
+{% endif %}
+
+{% if not tem_texto %}
+  <p class="vazio">Esta peça não tem texto extraído.</p>
+{% else %}
+<div class="acoes">
+  <button type="button" data-copiar="#texto-peca">Copiar texto</button>
+  <a class="botao" href="{{ url_for('peca_texto', id_=resumo.id, num=peca.num, baixar=1) }}">Baixar .txt</a>
+</div>
+<div id="texto-peca" class="texto">
+  {% for pg in paginas %}
+  <section class="pagina pagina-{{ pg.fonte }}">
+    {% if pg.pagina %}<h2 class="pagina-titulo">Página {{ pg.pagina }} <span class="selo selo-fonte">{{ pg.rotulo }}</span></h2>{% endif %}
+    <pre>{{ pg.texto }}</pre>
+  </section>
+  {% endfor %}
+</div>
+{% endif %}
+{% endblock %}

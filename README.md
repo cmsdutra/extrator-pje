@@ -39,6 +39,7 @@ GNU General Public License for more details.
 1. [Requisitos](#1-requisitos)
 2. [Instalação](#2-instalação)
 3. [Uso via linha de comando](#3-uso-via-linha-de-comando)
+   - [Interface web local](#30-interface-web-local)
    - [Processamento de PDF](#31-processamento-de-pdf)
    - [Consulta de peças](#32-consulta-de-peças)
    - [Verificação de qualidade](#33-verificação-de-qualidade)
@@ -112,6 +113,27 @@ tesseract --list-langs   # deve listar "por" e "osd"
 ---
 
 ## 3. Uso via linha de comando
+
+### 3.0 Interface web local
+
+Para quem prefere não usar o terminal, há uma interface no navegador (em
+desenvolvimento no branch `interface-web`; ver `docs/plano-interface.md`):
+
+```bash
+pip install -r requirements-web.txt
+python interface.py
+```
+
+O programa sobe um servidor **só neste computador** (`127.0.0.1`) e abre o
+navegador. Por ora mostra as extrações já feitas na pasta de saída (padrão:
+`Documentos/Extrator PJe`, configurável na própria interface), as peças com
+filtro por tipo e período, o texto de cada peça por página, os achados de
+prompt injection e o diagnóstico do Tesseract. A extração pela interface e a
+revisão das páginas pendentes vêm nas próximas fases.
+
+Segurança: o endereço aberto traz um código de acesso novo a cada
+inicialização; sem ele, nenhuma página abre (nem para outro usuário do mesmo
+computador). Para reabrir, feche e inicie o programa de novo.
 
 ### 3.1 Processamento de PDF
 
@@ -729,6 +751,10 @@ extrator-pje/
 ├── logger.py                # Configuração centralizada de logging
 ├── verificar_textos.py      # Verificação de legibilidade por página
 ├── auditar_injecao.py       # Auditoria avulsa de prompt injection
+├── interface.py             # Inicia a interface web local
+├── versao.py                # Versão do programa
+├── requirements-web.txt     # Dependências da interface (Flask, waitress)
+├── web/                     # Interface web: rotas, segurança, telas (templates/, static/)
 ├── requirements.txt         # Dependências Python
 ├── ocr/                     # OCR: Tesseract, orientação, cascata, qualidade
 │   ├── tesseract.py
@@ -737,6 +763,7 @@ extrator-pje/
 │   └── qualidade.py
 ├── injecao/                 # Auditoria de prompt injection (regras, PDF, texto)
 ├── tests/
+│   ├── test_web.py          # Testes da interface (rotas e segurança)
 │   ├── test_pipeline.py     # Testes com PDF sintético do PJe
 │   └── test_injecao.py      # Testes do auditor de prompt injection
 ├── docs/
