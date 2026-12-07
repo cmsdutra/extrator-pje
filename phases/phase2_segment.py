@@ -11,6 +11,10 @@ Cuidados:
 - Índices de página são 0-based (padrão PyMuPDF).
 - Peças de página única são tratadas normalmente (pag_ini == pag_fim).
 - Validação garante que não há sobreposição nem lacuna entre peças consecutivas.
+
+Não é mais usada pelo pipeline (main.py): desde a atualização da Fase 2 do
+plano (docs/plano-atualizacao.md), as Fases 3 e 4 trabalham sobre o PDF
+aberto uma única vez, por intervalo de páginas. Mantida para uso avulso.
 """
 
 import sys

@@ -36,6 +36,23 @@ primeira entrada, em vez de sobrescrever em silêncio.
 
 ## Fase 2 — Qualidade da extração (sem dependências novas)
 
+✅ Concluída em 2026-12-07. Validada com PDF sintético (página nativa, página
+escaneada com cabeçalho nativo, foto sem texto, certidão curta sem imagem) e
+com o ciclo `verificar_textos.py` → `aplicar` → nova verificação.
+
+Diferenças em relação ao cofre:
+
+- **Marcador em toda página** (`[--- PÁG. N ---]` nas nativas). No cofre só as
+  páginas de OCR tinham marcador e a sanitização remove os rodapés
+  `Num. X - Pág. N`, então a verificação não conseguia separar as páginas
+  nativas (segmentação sempre aproximada). Aqui a segmentação é exata.
+- **Texto nativo curto não é pendência** em `verificar_textos.py`: a triagem
+  só aprova texto nativo curto em página sem imagem relevante.
+- **Autochecagem da Fase 4 simplificada** (volume e legibilidade), até a
+  cascata de OCR da Fase 3 deste plano. Sem detecção de manuscrito (Fase 4).
+- **`arquivo_origem` no índice**, usado por `verificar_textos.py --render`
+  no lugar da convenção `<tarefa>/raw/*.pdf` do cofre.
+
 | # | Mudança | Observação |
 |---|---------|------------|
 | 2.1 | **Nova triagem da Fase 3:** texto útil após remover ruído, cobertura de imagem, conteúdo gráfico. Regra: texto nativo bom nunca é descartado. | Novos limiares em `config.py` |

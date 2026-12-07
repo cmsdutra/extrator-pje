@@ -5,9 +5,13 @@ Produz output/index.json combinando:
   - Metadados estruturais da Fase 1 (tipo, descrição, data, páginas)
   - Caminhos dos arquivos .txt gravados pela Fase 5
   - Metadados do documento raiz (número do processo, partes, assunto)
+  - Referência ao arquivo ocr_autocheck.json, quando houver diagnóstico de OCR
+  - Caminho do PDF de origem (usado por verificar_textos.py --render)
 
 O índice é a "porta de entrada" para agentes LLM: permite listar e filtrar
 peças sem abrir nenhum arquivo de texto.
+Diagnósticos técnicos de OCR não são incorporados ao índice; ficam em
+ocr_autocheck.json para evitar duplicação e manter o índice leve.
 
 Schema de cada entrada:
 {
@@ -71,6 +75,7 @@ def gerar(
     pecas_meta: dict,
     arquivos_gravados: dict,
     output_dir: Path,
+    diagnosticos_ocr: dict | None = None,
 ) -> Path:
     """
     Gera ou atualiza index.json no diretório de saída da extração.
@@ -81,6 +86,8 @@ def gerar(
     pecas_meta       : dict retornado pela Fase 1
     arquivos_gravados: dict {num: Path | None} retornado pela Fase 5
     output_dir       : diretório raiz desta extração (ex: /saidas/1012192_20260327/)
+    diagnosticos_ocr : dict opcional com a autochecagem de OCR por peça; usado
+                       apenas para registrar a referência a ocr_autocheck.json
 
     Retorno
     -------
@@ -145,6 +152,8 @@ def gerar(
         "titulo_doc": meta_doc["titulo_doc"],
         "autor": meta_doc["autor"],
         "assunto": meta_doc["assunto"],
+        "arquivo_origem": str(Path(pdf_path).resolve()),
+        "ocr_autocheck": "ocr_autocheck.json" if diagnosticos_ocr else None,
         "total_pecas": len(pecas_indexadas),
         "pecas": pecas_indexadas,
     }

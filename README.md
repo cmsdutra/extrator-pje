@@ -41,6 +41,7 @@ GNU General Public License for more details.
 3. [Uso via linha de comando](#3-uso-via-linha-de-comando)
    - [Processamento de PDF](#31-processamento-de-pdf)
    - [Consulta de peças](#32-consulta-de-peças)
+   - [Verificação de qualidade](#33-verificação-de-qualidade)
 4. [Uso via tools para agentes LLM](#4-uso-via-tools-para-agentes-llm)
    - [Conceito](#41-conceito)
    - [Definições das tools](#42-definições-das-tools)
@@ -130,8 +131,8 @@ INFO | main | Arquivo : processo_1012192-07.2025.4.01.4300.pdf
 INFO | main | Saída   : /home/usuario/extrações/1012192-07.2025.4.01.4300_20260328_120000
 INFO | main | Log     : extrator_pje_20260328_120000.log
 INFO | phase1_mapping | Fase 1 | TOC nativa utilizada — 16 peças identificadas
-INFO | phase2_segment | Fase 2 | Segmentação concluída — 16 peças processadas
-INFO | phase5_persist | Fase 5 | Concluída — gravados=16 | falhas=0
+INFO | phase4_ocr | Fase 4 | Peça 2201252540 | OCR em 2 página(s): [2, 3]
+INFO | main | Autochecagem OCR | Diagnóstico gravado: ocr_autocheck.json
 INFO | phase0_index   | Fase 0 | Índice gravado — 16 peças
 INFO | main | Pipeline concluído em 0.24s
 ```
@@ -147,12 +148,22 @@ extrações/
     │   ├── 2201252540.txt      ← Procuração
     │   ├── 2220866253.txt      ← Contestação
     │   └── ...                 ← demais peças
+    ├── ocr_autocheck.json      ← triagem e OCR por peça e página
+    ├── ocr_raw/                ← texto bruto do OCR (só peças com OCR)
+    │   └── 2201252540.txt
+    ├── vision_pending/         ← páginas que o OCR não resolveu (PNG)
+    │   └── 2201252540_p002.png
     └── logs/
         └── extrator_pje_20260328_120000.log
 ```
 
-> Cada execução cria sua própria subpasta com timestamp de segundos —
-> impossível haver colisão mesmo processando o mesmo PDF duas vezes.
+> Cada execução cria sua própria subpasta com timestamp de segundos.
+> Duas execuções do mesmo processo no mesmo segundo ainda colidem
+> (pendência registrada em `docs/plano-atualizacao.md`).
+
+Quando alguma página fica pendente após o OCR, o terminal avisa
+(`OCR pendente após autochecagem: N página(s)`) e a imagem da página fica em
+`vision_pending/`, pronta para leitura humana ou por um modelo com visão.
 
 ---
 
@@ -231,8 +242,17 @@ O `<num>` é o identificador numérico da peça, obtido com `listar` ou `buscar`
 python cli.py --indice $IDX obter 2220866253
 ```
 
-A saída é o texto extraído da peça, sanitizado e em UTF-8. Pode ser
-redirecionado para um arquivo:
+A saída é o texto extraído da peça, sanitizado e em UTF-8. Cada página
+começa com um marcador que indica a origem do texto (o número é a página
+relativa à peça):
+
+```
+[--- PÁG. 1 ---]                                  ← texto nativo do PDF
+[--- CONTEÚDO EXTRAÍDO POR OCR | PÁG. 2 ---]      ← texto lido por OCR
+[--- CONTEÚDO EXTRAÍDO POR VISÃO | PÁG. 3 ---]    ← transcrição aplicada depois
+```
+
+Pode ser redirecionado para um arquivo:
 
 ```bash
 python cli.py --indice $IDX obter 2220866253 > contestacao.txt
@@ -272,6 +292,35 @@ PROCURADORIA-GERAL DA UNIÃO
 ```
 
 ---
+
+### 3.3 Verificação de qualidade
+
+`verificar_textos.py` mede, página a página, se o texto dos `.txt` é
+português legível (palavras reais, palavras funcionais, poucos símbolos e
+fragmentos soltos). Serve para achar OCR degenerado e fonte com codificação
+corrompida, que passam na triagem por volume de caracteres.
+
+```bash
+python verificar_textos.py --indice <caminho/index.json> [--render] [--json pendencias.json]
+```
+
+- Classifica cada página em `ok`, `suspeito` ou `ilegivel`.
+- Mostra o índice físico de cada pendência no PDF original.
+- `--render` grava o PNG das páginas pendentes em `vision_pending/`
+  (o PDF de origem vem do índice; use `--pdf` se ele mudou de lugar).
+- Códigos de saída: `0` sem pendências, `1` há pendências, `2` erro.
+
+Depois de transcrever uma página pendente, aplique a transcrição no `.txt`
+sem edição manual:
+
+```bash
+python verificar_textos.py aplicar --indice <caminho/index.json> \
+    --num 2201252540 --pagina 2 --transcricao transcricao.txt
+```
+
+A página passa a ter o marcador `CONTEÚDO EXTRAÍDO POR VISÃO` e deixa de
+aparecer como pendente. Para checar um `.txt` avulso, sem índice:
+`python verificar_textos.py --arquivo <arquivo.txt>`.
 
 ---
 
@@ -491,10 +540,16 @@ O arquivo `index.json` fica na raiz da subpasta de saída de cada extração.
   "titulo_doc": "PROCESSO: 1012192-07.2025.4.01.4300 - PROCEDIMENTO COMUM CÍVEL",
   "autor": "PJe",
   "assunto": "ADVOGADO: ...; AUTOR: ...",
+  "arquivo_origem": "/home/usuario/processos/1012192-07.2025.4.01.4300.pdf",
+  "ocr_autocheck": "ocr_autocheck.json",
   "total_pecas": 16,
   "pecas": [ ... ]
 }
 ```
+
+`arquivo_origem` é o caminho absoluto do PDF no momento da extração.
+`ocr_autocheck` aponta para o diagnóstico de triagem e OCR, que fica fora do
+índice para mantê-lo leve.
 
 **Schema de cada entrada em `pecas`:**
 
@@ -548,33 +603,28 @@ PDF do PJe
                              │
                              ▼
 ┌─────────────────────────────────────────────────────────────────┐
-│  Fase 2 — Segmentação                                           │
-│  Itera (via gerador) sobre as peças, criando sub-PDFs em        │
-│  memória para cada uma. Nunca carrega o documento inteiro.      │
-│  Saída: gerador de (num, fitz.Document)                         │
-└────────────────────────────┬────────────────────────────────────┘
-                             │
-                             ▼
-┌─────────────────────────────────────────────────────────────────┐
 │  Fase 3 — Extração Nativa + Triagem                             │
-│  Tenta extrair o texto embutido de cada página.                 │
-│  Páginas com texto insuficiente ou corrompido são marcadas      │
-│  para OCR. Heurística configurável em config.py.                │
-│  Saída: {texto_nativo, paginas_ocr} por peça                    │
+│  O PDF é aberto uma vez; cada peça é um intervalo de páginas.   │
+│  Mede o texto útil (sem cabeçalhos/rodapés do PJe) e quanto da  │
+│  página é imagem. Texto nativo bom nunca é descartado: página   │
+│  sem imagem nem desenho não vai para OCR.                       │
+│  Saída: texto por página, páginas para OCR, diagnóstico         │
 └──────────────────┬──────────────────┬───────────────────────────┘
                    │ páginas OK        │ páginas para OCR
                    ▼                  ▼
-              texto nativo    ┌───────────────────┐
-                              │  Fase 4 — OCR     │
-                              │  pdf2image +       │
-                              │  pytesseract       │
-                              │  multiprocessing   │
-                              └────────┬──────────┘
-                                       │ texto OCR
+              texto nativo    ┌──────────────────────────────┐
+                              │  Fase 4 — OCR                │
+                              │  pdf2image + pytesseract     │
+                              │  (multiprocessing) e         │
+                              │  autochecagem por página;    │
+                              │  pendentes → vision_pending/ │
+                              └────────┬─────────────────────┘
+                                       │ texto OCR por página
                                        ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │  Fase 5 — Sanitização e Persistência                            │
-│  Mescla texto nativo + OCR, aplica limpeza (cabeçalhos,         │
+│  Intercala nativo e OCR na ordem das páginas, com marcador por  │
+│  página, aplica limpeza (cabeçalhos,                            │
 │  rodapés e assinaturas do PJe, URLs, hifenização, linhas em     │
 │  branco excessivas) e grava .txt                                │
 │  em UTF-8. Falha em um arquivo não interrompe o lote.           │
@@ -625,16 +675,18 @@ extrator-pje/
 ├── cli.py                   # Interface de linha de comando para consultas
 ├── config.py                # Constantes e parâmetros configuráveis
 ├── logger.py                # Configuração centralizada de logging
+├── verificar_textos.py      # Verificação de legibilidade por página
+├── docs/
+│   └── plano-atualizacao.md # Plano de atualização a partir do cofre
 ├── phases/
 │   ├── phase0_index.py      # Geração do índice JSON
 │   ├── phase1_mapping.py    # Mapeamento estrutural do PDF
-│   ├── phase2_segment.py    # Segmentação em sub-documentos
+│   ├── phase2_segment.py    # Segmentação em sub-PDFs (fora do pipeline)
 │   ├── phase3_extract.py    # Extração nativa e triagem de qualidade
 │   ├── phase4_ocr.py        # OCR para páginas digitalizadas
 │   ├── phase5_persist.py    # Sanitização e gravação em .txt
 │   └── phase6_agent_api.py  # Tools e dispatcher para agentes LLM
-└── utils/
-    └── memory.py            # (reservado) helpers de gestão de memória
+└── utils/                   # (reservado) utilitários
 ```
 
 **Saída gerada** (fora do projeto, em `--output <pasta_base>`):
@@ -645,6 +697,9 @@ extrator-pje/
     ├── index.json                   ← índice de metadados
     ├── texts/
     │   └── <num>.txt ...            ← uma peça por arquivo
+    ├── ocr_autocheck.json           ← diagnóstico de triagem e OCR
+    ├── ocr_raw/<num>.txt            ← texto bruto do OCR
+    ├── vision_pending/*.png         ← páginas pendentes para leitura
     └── logs/
         └── extrator_pje_*.log       ← log completo da execução
 ```
@@ -661,9 +716,18 @@ os módulos de fase para calibrar o comportamento do sistema.
 | `TOC_SKIP_TITLES` | `{"cabeçalho", "índice", "capa"}` | Entradas do TOC ignoradas no mapeamento |
 | `MIN_ALPHANUM_CHARS` | `50` | Mínimo de caracteres alfanuméricos para aprovar extração nativa |
 | `MIN_LEGIBLE_RATIO` | `0.6` | Proporção mínima de texto legível em relação ao total da página |
+| `MIN_USEFUL_ALPHANUM_CHARS` | `120` | Mínimo de caracteres úteis, sem cabeçalhos/rodapés, para texto nativo sólido |
+| `MIN_USEFUL_WORDS` | `20` | Mínimo de palavras úteis para texto nativo sólido |
+| `MIN_IMAGE_COVERAGE_FOR_OCR` | `0.25` | Fração da página coberta por imagem a partir da qual pouco texto indica página escaneada |
 | `OCR_DPI` | `300` | Resolução de conversão PDF→imagem para o Tesseract |
 | `TESSERACT_LANG` | `"por"` | Idioma do Tesseract |
 | `OCR_TIMEOUT_SECONDS` | `60` | Timeout por página no OCR |
+| `VERIF_MIN_CHARS_UTEIS` | `80` | Abaixo disto, página de OCR é tratada como vazia na verificação |
+| `VERIF_MIN_RATIO_LEXICAL` | `0.30` | Proporção mínima de palavras plausíveis (≥ 4 letras, com vogal) |
+| `VERIF_MIN_RATIO_STOPWORDS` | `0.02` | Proporção mínima de palavras funcionais do português |
+| `VERIF_MAX_RATIO_CURTOS` | `0.45` | Proporção máxima de tokens de 1–2 caracteres |
+| `VERIF_MAX_RATIO_SIMBOLOS` | `0.12` | Proporção máxima de símbolos soltos |
+| `VERIF_RENDER_ZOOM` | `2` | Zoom dos PNGs de páginas pendentes |
 | `DEFAULT_MAX_TOKENS` | `4096` | Tamanho padrão de chunk para `chunkar_peca` |
 | `DEFAULT_OVERLAP_TOKENS` | `128` | Sobreposição padrão entre chunks |
 
