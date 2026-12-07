@@ -76,12 +76,30 @@ def _embutido() -> Path | None:
     return candidato if candidato.is_file() else None
 
 
+def caminho_para_tesseract(caminho: Path | str) -> str:
+    """Caminho que o Tesseract do Windows consegue abrir.
+
+    O Tesseract do Windows abre arquivos e lista pastas pela página de código
+    ANSI, não por Unicode: um caminho com acento (pasta "Ação", usuário
+    "João" na pasta temporária ou na instalação em AppData) some para ele.
+    Usa o nome curto 8.3 (só ASCII) que o Windows mantém para esses caminhos;
+    fora do Windows, ou sem acento, devolve o caminho como está.
+    """
+    texto = str(caminho)
+    if sys.platform != "win32" or texto.isascii():
+        return texto
+    import ctypes
+    buffer = ctypes.create_unicode_buffer(32768)
+    n = ctypes.windll.kernel32.GetShortPathNameW(texto, buffer, len(buffer))
+    return buffer.value if 0 < n < len(buffer) else texto
+
+
 def _ambiente() -> dict[str, str]:
     """Ambiente das execuções: 1 thread por execução e, no embutido, os idiomas dele."""
     env = {**os.environ, "OMP_THREAD_LIMIT": "1"}
     embutido = _embutido()
     if embutido and localizar() == str(embutido) and "TESSDATA_PREFIX" not in os.environ:
-        env["TESSDATA_PREFIX"] = str(embutido.parent / "tessdata")
+        env["TESSDATA_PREFIX"] = caminho_para_tesseract(embutido.parent / "tessdata")
     return env
 
 
@@ -151,7 +169,8 @@ def _executar(img: Image.Image, argumentos: list[str], timeout: int) -> tuple[Pa
     img.save(png)
     base = Path(pasta.name) / "saida"
     # 1 thread por execução (_ambiente): o paralelismo vem de rodar várias páginas ao mesmo tempo.
-    proc = _rodar([str(png), str(base), *argumentos], timeout)
+    pasta_curta = Path(caminho_para_tesseract(pasta.name))  # a saída não existe ainda: encurta a pasta
+    proc = _rodar([caminho_para_tesseract(png), str(pasta_curta / base.name), *argumentos], timeout)
     return base, proc, pasta
 
 

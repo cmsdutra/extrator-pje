@@ -63,6 +63,9 @@ jobs:
           $instalador = Get-ChildItem dist\ExtratorPJe-*-instalador.exe | Select-Object -First 1
           $destino = "$env:LOCALAPPDATA\Programs\Extrator PJe Teste Ação"
           Start-Process $instalador.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/DIR=`"$destino`"" -Wait
+          # Temporários com acento também (usuário "João": C:\Users\João\AppData\Local\Temp).
+          $env:TEMP = "$env:LOCALAPPDATA\Temp\Usuário João"; $env:TMP = $env:TEMP
+          New-Item -ItemType Directory -Force $env:TEMP | Out-Null
           & "$destino\extrator-pje.exe" --diagnostico | Where-Object { $_ -notmatch ' \| ' }
           if ($LASTEXITCODE -ne 0) { throw "diagnóstico do programa instalado falhou" }
           Start-Process "$destino\unins000.exe" -ArgumentList "/VERYSILENT" -Wait

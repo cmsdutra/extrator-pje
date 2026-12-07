@@ -264,6 +264,16 @@ class TesteLocalizarTesseract(unittest.TestCase):
         tesseract.localizar.cache_clear()
         self.addCleanup(tesseract.localizar.cache_clear)
 
+    def test_caminho_com_acento_para_o_tesseract(self):
+        from ocr import tesseract
+        if sys.platform == "win32":
+            with tempfile.TemporaryDirectory(suffix=" Ação") as pasta:
+                curto = tesseract.caminho_para_tesseract(pasta)
+                self.assertTrue(curto.isascii(), curto)
+                self.assertTrue(Path(curto).samefile(pasta))
+        else:
+            self.assertEqual(tesseract.caminho_para_tesseract("/tmp/Ação"), "/tmp/Ação")
+
     def test_variavel_de_ambiente_tem_prioridade(self):
         with tempfile.TemporaryDirectory() as d:
             falso = Path(d) / "meu-tesseract"
