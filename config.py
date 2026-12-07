@@ -16,9 +16,11 @@ BASE_DIR = Path(__file__).parent
 # Entradas do TOC que representam estrutura do PDF, não peças processuais
 TOC_SKIP_TITLES = {"cabeçalho", "índice", "capa"}
 
-# Regex para parsear o título do bookmark:
+# Regex para parsear o título do bookmark no formato rico do PJE:
 # "Petição inicial | Petição inicial | NUM: 2201251940 | 31/07/2025 16:29"
-# Grupo alternativo cobre contestações com formato diferente no campo descrição
+# Bookmarks só-título (ex.: "Sentença Tipo A", "Manifestação"), sem esse
+# formato, não casam aqui — são tratados à parte em phase1_mapping._mapear_por_toc
+# (tipo = título, NUM resolvido via PAGE_HEADER_PATTERN na própria página).
 TOC_TITLE_PATTERN = (
     r"^(?P<tipo>[^|]+?)\s*\|\s*(?P<descricao>[^|]+?)\s*\|\s*NUM:\s*(?P<num>\d+)"
     r"\s*\|\s*(?P<data>[\d/]+\s+[\d:]+)"

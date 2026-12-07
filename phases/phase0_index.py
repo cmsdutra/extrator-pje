@@ -28,10 +28,11 @@ existentes e sobrescrevem apenas as afetadas.
 """
 
 import json
+import re
 import sys
 from pathlib import Path
 
-import fitz  # PyMuPDF
+import pymupdf as fitz  # PyMuPDF
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from logger import get_logger
@@ -39,6 +40,7 @@ from logger import get_logger
 log = get_logger(__name__)
 
 INDEX_SCHEMA_VERSION = "1.0"
+CNJ_RE = re.compile(r"\d{7}-\d{2}\.\d{4}\.\d\.\d{2}\.\d{4}")
 
 
 def _extrair_metadados_doc(pdf_path: Path) -> dict:
@@ -52,7 +54,8 @@ def _extrair_metadados_doc(pdf_path: Path) -> dict:
     # Formato PJE: "PROCESSO: 1012192-07.2025.4.01.4300 - CLASSE"
     if "PROCESSO:" in titulo:
         parte = titulo.split("PROCESSO:")[-1].strip()
-        numero = parte.split("-")[0].strip() if "-" in parte else parte.split()[0]
+        match = CNJ_RE.search(parte)
+        numero = match.group(0) if match else parte.split()[0]
 
     return {
         "processo": numero,
@@ -110,9 +113,10 @@ def gerar(
         caminho_relativo = None
         if path_txt:
             try:
-                caminho_relativo = str(path_txt.relative_to(output_dir))
+                # Sempre com "/": o índice gerado no Windows precisa abrir no Linux e vice-versa.
+                caminho_relativo = path_txt.relative_to(output_dir).as_posix()
             except ValueError:
-                caminho_relativo = str(path_txt)
+                caminho_relativo = Path(path_txt).as_posix()
 
         entrada = {
             "num": num,

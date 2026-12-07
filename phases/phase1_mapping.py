@@ -6,8 +6,15 @@ processuais, cada uma com seus metadados e intervalo de páginas.
 
 Estratégia:
   1. Tenta extrair a tabela de conteúdos (bookmarks) nativa do PJE.
-  2. Se não houver TOC, faz varredura textual nas páginas buscando o padrão
-     "Documento id XXXXXXXXXX" no cabeçalho de cada página (fallback).
+     a. Bookmark no formato rico "Tipo | Descrição | NUM: xxx | data" — usa
+        tipo/descrição/data/num diretamente do título (metodo="toc").
+     b. Bookmark só-título (ex.: "Sentença Tipo A", "Manifestação"), sem o
+        formato rico — usa o título como tipo e recupera o NUM varrendo o
+        cabeçalho "Documento id XXXXXXXXXX" apenas nas páginas do intervalo
+        daquela entrada (metodo="toc_titulo_simples"). Data fica None.
+  2. Se não houver TOC (ou nenhuma entrada com NUM resolvido), faz varredura
+     textual em todas as páginas buscando o mesmo padrão de cabeçalho
+     (fallback total, metodo="varredura").
 
 Páginas armazenadas em índice 0-based (padrão PyMuPDF).
 """
@@ -17,7 +24,7 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-import fitz  # PyMuPDF
+import pymupdf as fitz  # PyMuPDF
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import (
@@ -64,17 +71,32 @@ def _peca(
 # Estratégia 1: TOC nativo
 # ---------------------------------------------------------------------------
 
+def _extrair_num_das_paginas(doc: fitz.Document, pag_ini: int, pag_fim: int) -> Optional[str]:
+    """
+    Busca o NUM da peça no cabeçalho "Documento id XXXX" das páginas do
+    intervalo informado. Usado quando o bookmark da TOC não traz o NUM no
+    próprio título (formato só-título).
+    """
+    for idx in range(pag_ini, pag_fim + 1):
+        page = doc[idx]
+        text = page.get_text("text", clip=fitz.Rect(0, 0, page.rect.width, 80))
+        m = _header_re.search(text)
+        if m:
+            return m.group("num")
+    return None
+
+
 def _mapear_por_toc(doc: fitz.Document) -> Optional[dict]:
     """
     Parseia a tabela de conteúdos do PDF.
-    Retorna None se a TOC estiver vazia ou sem entradas válidas.
+    Retorna None se a TOC estiver vazia ou sem entradas com NUM resolvido.
     """
     toc = doc.get_toc()
     if not toc:
         return None
 
     total_paginas = len(doc)
-    pecas_raw = []  # [(pagina_0based, match_grupos)]
+    entradas = []  # [(pagina_0based, tipo, descricao, data, num_ou_None, metodo)]
 
     for _nivel, titulo, pagina_1based in toc:
         titulo_normalizado = titulo.strip().lower()
@@ -84,37 +106,60 @@ def _mapear_por_toc(doc: fitz.Document) -> Optional[dict]:
             log.debug("TOC: entrada estrutural ignorada — %r", titulo)
             continue
 
-        m = _toc_re.match(titulo)
-        if not m:
-            log.warning("TOC: título sem match no padrão esperado — %r", titulo)
-            continue
-
         pagina_0based = pagina_1based - 1
-        pecas_raw.append((pagina_0based, m.groupdict()))
+        m = _toc_re.match(titulo)
+        if m:
+            entradas.append((
+                pagina_0based, m.group("tipo"), m.group("descricao"),
+                m.group("data"), m.group("num"), "toc",
+            ))
+        else:
+            # Bookmark só-título (sem "Tipo | Descrição | NUM: x | data"):
+            # usa o próprio título como tipo; NUM é resolvido por página abaixo.
+            log.warning(
+                "TOC: título sem formato rico, tratado como título simples — %r",
+                titulo,
+            )
+            entradas.append((
+                pagina_0based, titulo.strip(),
+                "Identificado via TOC (título simples)", None, None,
+                "toc_titulo_simples",
+            ))
 
-    if not pecas_raw:
+    if not entradas:
         return None
 
     # Calcular página final de cada peça (início da próxima - 1)
     resultado = {}
-    for i, (pag_ini, grupos) in enumerate(pecas_raw):
-        if i + 1 < len(pecas_raw):
-            pag_fim = pecas_raw[i + 1][0] - 1
+    for i, (pag_ini, tipo, descricao, data, num, metodo) in enumerate(entradas):
+        if i + 1 < len(entradas):
+            pag_fim = entradas[i + 1][0] - 1
         else:
             pag_fim = total_paginas - 1
 
-        num = grupos["num"]
+        if num is None:
+            num = _extrair_num_das_paginas(doc, pag_ini, pag_fim)
+        if num is None:
+            log.warning(
+                "TOC: NUM não localizado no cabeçalho das págs. %d–%d — entrada %r ignorada",
+                pag_ini + 1, pag_fim + 1, tipo,
+            )
+            continue
+        if num in resultado:
+            log.warning("TOC: NUM %s repetido — entrada %r ignorada", num, tipo)
+            continue
+
         resultado[num] = _peca(
             num=num,
-            tipo=grupos["tipo"],
-            descricao=grupos["descricao"],
-            data=grupos["data"],
+            tipo=tipo,
+            descricao=descricao,
+            data=data,
             pagina_inicial=pag_ini,
             pagina_final=pag_fim,
-            metodo="toc",
+            metodo=metodo,
         )
 
-    return resultado
+    return resultado or None
 
 
 # ---------------------------------------------------------------------------

@@ -106,7 +106,7 @@ def cmd_chunkar(args):
 # Parser
 # ---------------------------------------------------------------------------
 
-def main():
+def main(argv: list[str] | None = None):
     parser = argparse.ArgumentParser(
         prog="cli.py",
         description="Extrator PJE — consulta de peças processuais",
@@ -145,7 +145,7 @@ def main():
     )
     p_chunkar.set_defaults(func=cmd_chunkar)
 
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
     args.func(args)
 
 

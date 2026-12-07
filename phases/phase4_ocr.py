@@ -16,7 +16,7 @@ import tempfile
 from multiprocessing import Pool, cpu_count
 from pathlib import Path
 
-import fitz  # PyMuPDF
+import pymupdf as fitz  # PyMuPDF
 import pytesseract
 from pdf2image import convert_from_bytes
 

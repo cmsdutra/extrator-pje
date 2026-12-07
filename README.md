@@ -487,7 +487,7 @@ O arquivo `index.json` fica na raiz da subpasta de saída de cada extração.
 ```json
 {
   "schema_version": "1.0",
-  "processo": "1012192",
+  "processo": "1012192-07.2025.4.01.4300",
   "titulo_doc": "PROCESSO: 1012192-07.2025.4.01.4300 - PROCEDIMENTO COMUM CÍVEL",
   "autor": "PJe",
   "assunto": "ADVOGADO: ...; AUTOR: ...",
@@ -509,7 +509,7 @@ O arquivo `index.json` fica na raiz da subpasta de saída de cada extração.
   "num_paginas": 13,
   "metodo_identificacao": "toc",
   "caminho_txt": "texts/2220866253.txt",
-  "processo": "1012192"
+  "processo": "1012192-07.2025.4.01.4300"
 }
 ```
 
@@ -517,14 +517,14 @@ O arquivo `index.json` fica na raiz da subpasta de saída de cada extração.
 |-------|------|-----------|
 | `num` | string | ID único da peça no PJe |
 | `tipo` | string | Classificação da peça (ex: `"Decisão"`, `"Petição inicial"`) |
-| `descricao` | string | Descrição conforme registrada no TOC do PDF |
-| `data` | string \| null | Data e hora de juntada (`DD/MM/AAAA HH:MM`) |
+| `descricao` | string | Descrição conforme registrada no TOC do PDF (em bookmarks só-título, texto fixo) |
+| `data` | string \| null | Data e hora de juntada (`DD/MM/AAAA HH:MM`); `null` quando o bookmark não a informa |
 | `pagina_inicial` | integer | Primeira página da peça no PDF original (0-based) |
 | `pagina_final` | integer | Última página da peça no PDF original (0-based) |
 | `num_paginas` | integer | Número de páginas da peça |
-| `metodo_identificacao` | string | `"toc"` (bookmark nativo) ou `"varredura"` (regex de fallback) |
-| `caminho_txt` | string \| null | Caminho relativo ao arquivo `.txt` extraído |
-| `processo` | string \| null | Número do processo raiz |
+| `metodo_identificacao` | string | `"toc"` (bookmark no formato `Tipo \| Descrição \| NUM \| data`), `"toc_titulo_simples"` (bookmark só com título; NUM lido do cabeçalho da página) ou `"varredura"` (regex de fallback) |
+| `caminho_txt` | string \| null | Caminho relativo ao arquivo `.txt` extraído, sempre com `/` |
+| `processo` | string \| null | Número do processo raiz no formato CNJ |
 
 ---
 
@@ -540,8 +540,9 @@ PDF do PJe
     ▼
 ┌─────────────────────────────────────────────────────────────────┐
 │  Fase 1 — Mapeamento                                            │
-│  Extrai a tabela de conteúdos (TOC) nativa do PJe ou,           │
-│  na ausência desta, faz varredura regex nas páginas.            │
+│  Extrai a tabela de conteúdos (TOC) nativa do PJe — bookmarks   │
+│  ricos ou só-título — ou, na ausência desta, faz varredura      │
+│  regex nas páginas.                                             │
 │  Saída: dict {num → metadados + intervalo de páginas}           │
 └────────────────────────────┬────────────────────────────────────┘
                              │
@@ -574,7 +575,8 @@ PDF do PJe
 ┌─────────────────────────────────────────────────────────────────┐
 │  Fase 5 — Sanitização e Persistência                            │
 │  Mescla texto nativo + OCR, aplica limpeza (cabeçalhos,         │
-│  hifenização, linhas em branco excessivas) e grava .txt         │
+│  rodapés e assinaturas do PJe, URLs, hifenização, linhas em     │
+│  branco excessivas) e grava .txt                                │
 │  em UTF-8. Falha em um arquivo não interrompe o lote.           │
 └────────────────────────────┬────────────────────────────────────┘
                              │

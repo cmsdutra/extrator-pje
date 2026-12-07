@@ -46,7 +46,7 @@ def listar_pecas(index_path: str | Path) -> list[dict]:
         log.error("listar_pecas | Índice não encontrado: %s", index_path)
         return []
 
-    with index_path.open(encoding="utf-8") as f:
+    with index_path.open(encoding="utf-8-sig") as f:  # tolera BOM de índices gravados pelo PowerShell
         dados = json.load(f)
 
     pecas = dados.get("pecas", [])
@@ -71,8 +71,9 @@ def obter_peca(num: str, index_path: str | Path) -> str:
         log.warning("obter_peca | Peça %s sem arquivo .txt associado", num)
         return f"[ERRO: peça {num} não possui texto extraído]"
 
-    # caminho_txt é relativo ao diretório que contém o index.json
-    txt_path = index_path.parent / caminho
+    # caminho_txt é relativo ao diretório que contém o index.json. Índices antigos
+    # gerados no Windows gravaram "\\" como separador: normaliza para abrir em qualquer SO.
+    txt_path = index_path.parent / caminho.replace("\\", "/")
     if not txt_path.exists():
         log.error("obter_peca | Arquivo não encontrado: %s", txt_path)
         return f"[ERRO: arquivo {txt_path} não encontrado]"

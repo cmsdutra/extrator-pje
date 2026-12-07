@@ -6,6 +6,8 @@ em output/texts/<num>.txt com codificação UTF-8.
 
 Rotinas de sanitização:
   - Remove cabeçalhos de navegação ("Documento id XXXX - Tipo")
+  - Remove rodapés e carimbos do PJe/Supersapiens ("Num. X - Pág. Y",
+    "Assinado eletronicamente por", "Número do documento", URLs)
   - Colapsa sequências de linhas em branco (> 2 consecutivas → 1)
   - Remove hifenização de quebra de linha (palavra- \n palavra)
   - Strip de espaços no início e fim de cada linha
@@ -26,6 +28,17 @@ log = get_logger(__name__)
 _re_cabecalho = re.compile(r"Documento\s+id\s+\d+\s*[-–]\s*.+", re.IGNORECASE)
 _re_hifenizacao = re.compile(r"(\w)-\s*\n\s*(\w)")
 _re_linhas_vazias = re.compile(r"\n{3,}")
+_re_ruido_linha = re.compile(
+    r"("
+    r"^Num\.\s*\d+\s*[-–]\s*P[aá]g\.\s*\d+"
+    r"|^Assinado eletronicamente por:"
+    r"|^N[úu]mero do documento:"
+    r"|https?://"
+    r"|supersapiens\.agu\.gov\.br"
+    r"|pje\d*g?\.trf\d+\.jus\.br"
+    r")",
+    re.IGNORECASE,
+)
 
 
 def _sanitizar(texto: str) -> str:
@@ -35,7 +48,13 @@ def _sanitizar(texto: str) -> str:
     # Reconecta palavras hifenizadas na quebra de linha
     texto = _re_hifenizacao.sub(r"\1\2", texto)
     # Normaliza espaços em cada linha
-    linhas = [linha.strip() for linha in texto.splitlines()]
+    # Linhas de rodapé/carimbo viram linha em branco (colapsada logo abaixo)
+    linhas = []
+    for linha in texto.splitlines():
+        linha = linha.strip()
+        if _re_ruido_linha.search(linha):
+            linha = ""
+        linhas.append(linha)
     texto = "\n".join(linhas)
     # Colapsa excesso de linhas em branco
     texto = _re_linhas_vazias.sub("\n\n", texto)

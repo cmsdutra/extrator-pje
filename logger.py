@@ -66,3 +66,16 @@ def configure_file_logging(log_dir: Path) -> Path:
     root.addHandler(file_handler)
 
     return log_file
+
+
+def close_file_logging(handlers_antes: set[logging.Handler]) -> None:
+    """
+    Remove e fecha os handlers de arquivo do logger raiz criados depois de `handlers_antes`.
+
+    Chamado ao fim de cada execução do pipeline (main.executar_pipeline).
+    """
+    root = logging.getLogger()
+    for handler in list(root.handlers):
+        if handler not in handlers_antes and isinstance(handler, logging.FileHandler):
+            root.removeHandler(handler)
+            handler.close()

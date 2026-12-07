@@ -23,7 +23,7 @@ import re
 import sys
 from pathlib import Path
 
-import fitz  # PyMuPDF
+import pymupdf as fitz  # PyMuPDF
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 from config import MIN_ALPHANUM_CHARS, MIN_LEGIBLE_RATIO

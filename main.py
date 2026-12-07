@@ -22,16 +22,17 @@ Exemplos:
 """
 
 import argparse
+import logging
 import sys
 import time
 from datetime import datetime
 from pathlib import Path
 
-import fitz
+import pymupdf as fitz  # PyMuPDF
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from logger import configure_file_logging, get_logger
+from logger import close_file_logging, configure_file_logging, get_logger
 from phases.phase0_index import gerar as gerar_indice
 from phases.phase1_mapping import executar as mapear
 from phases.phase2_segment import segmentar
@@ -67,6 +68,25 @@ def _criar_output_dir(base: Path, numero: str, timestamp: str) -> Path:
 
 def executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = None) -> dict:
     """
+    Executa o pipeline completo sobre um PDF do PJe (ver `_executar_pipeline`).
+
+    O log de arquivo aberto pela execução é fechado ao fim, mesmo com erro.
+    Sem isso, cada PDF de um lote deixava um handler no logger raiz: os logs dos
+    PDFs anteriores recebiam as mensagens dos seguintes e, no Windows, o arquivo
+    ficava preso (a pasta de saída não podia ser apagada).
+
+    Erros (arquivo ausente, nenhuma peça identificada) viram exceções:
+    FileNotFoundError e RuntimeError.
+    """
+    handlers_antes = set(logging.getLogger().handlers)
+    try:
+        return _executar_pipeline(pdf_path, output_base)
+    finally:
+        close_file_logging(handlers_antes)
+
+
+def _executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = None) -> dict:
+    """
     Executa o pipeline completo sobre um PDF do PJe.
 
     Parâmetros
@@ -81,8 +101,7 @@ def executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = Non
     """
     pdf_path = Path(pdf_path).resolve()
     if not pdf_path.exists():
-        print(f"Erro: arquivo não encontrado: {pdf_path}")
-        sys.exit(1)
+        raise FileNotFoundError(f"Arquivo não encontrado: {pdf_path}")
 
     base = Path(output_base).resolve() if output_base else Path.cwd()
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
@@ -107,7 +126,9 @@ def executar_pipeline(pdf_path: str | Path, output_base: str | Path | None = Non
     pecas_meta = mapear(pdf_path)
     if not pecas_meta:
         log.critical("Pipeline abortado: nenhuma peça identificada na Fase 1.")
-        sys.exit(1)
+        raise RuntimeError(
+            "Nenhuma peça identificada na Fase 1 (o PDF é uma exportação do PJe?)."
+        )
 
     # ── Fases 2, 3, 4, 5: pipeline por peça (gerador) ────────────
     resultados_fase3 = {}
@@ -167,7 +188,11 @@ def main():
     )
     args = parser.parse_args()
 
-    resultado = executar_pipeline(args.pdf, args.output)
+    try:
+        resultado = executar_pipeline(args.pdf, args.output)
+    except (FileNotFoundError, RuntimeError) as exc:
+        print(f"Erro: {exc}", file=sys.stderr)
+        sys.exit(1)
 
     print(f"\nPipeline finalizado em {resultado['duracao_segundos']}s")
     print(f"Saída   : {resultado['output_dir']}")

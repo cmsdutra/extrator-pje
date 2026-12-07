@@ -1,0 +1,85 @@
+# Plano de atualização a partir da versão do cofre
+
+**Origem:** `~/chaos/.__lib/src/chaos/trabalho/pje/` (versão de 2026-11-21)
+**Destino:** este repositório (`extrator-pje`), versão autônoma
+**Criado em:** 2026-12-07
+
+## Contexto
+
+O extrator continuou evoluindo dentro do cofre `~/chaos`, onde virou o pacote
+`chaos.trabalho.pje`. Lá ele ganhou correções e melhorias de qualidade, mas
+também passou a depender de módulos do cofre (`chaos.pdf`, `chaos.nucleo`,
+`chaos.trabalho.injecao`) e do fluxo de tarefas (`raw/` → `source/`).
+
+Este plano traz para cá o que é útil fora do cofre, mantendo o repositório
+**autônomo**: imports locais (`from config import ...`), execução por
+`python main.py` e `python cli.py`, e nenhuma dependência de `chaos.*`.
+
+## Fase 1 — Correções diretas ✅ concluída em 2026-12-07
+
+Mudanças pequenas e de baixo risco, sem alterar o formato de saída.
+Validada com PDF sintético (TOC rica + só-título, rodapés do PJe), índice com
+BOM e `\\`, erros de entrada e duas execuções seguidas no mesmo processo.
+Diferença em relação ao cofre: NUM repetido na TOC gera aviso e mantém a
+primeira entrada, em vez de sobrescrever em silêncio.
+
+| # | Mudança | Arquivos |
+|---|---------|----------|
+| 1.1 | **Número do processo truncado no índice.** `split("-")[0]` reduzia `1012192-07.2025.4.01.4300` a `1012192`. Usar regex do número CNJ. | `phases/phase0_index.py` |
+| 1.2 | **Log que vaza entre PDFs.** Fechar o handler de arquivo ao fim de cada execução (`close_file_logging` + `try/finally`). | `logger.py`, `main.py` |
+| 1.3 | **Bookmarks só-título.** Entradas como "Sentença Tipo A" deixam de ser descartadas: o título vira o tipo e o NUM é buscado no cabeçalho das páginas da entrada (`metodo="toc_titulo_simples"`). | `phases/phase1_mapping.py`, `config.py` |
+| 1.4 | **Remoção de ruído na sanitização.** Linhas `Num. X - Pág. Y`, "Assinado eletronicamente por", "Número do documento", URLs do PJe/Supersapiens. | `phases/phase5_persist.py` |
+| 1.5 | **Índice portável entre SOs.** `caminho_txt` sempre com `/`; leitura tolera BOM (`utf-8-sig`) e `\` de índices antigos. | `phases/phase0_index.py`, `phases/phase6_agent_api.py` |
+| 1.6 | **Erros como exceções.** `executar_pipeline` lança `FileNotFoundError`/`RuntimeError` em vez de `sys.exit`; o `main()` traduz para mensagem e código 1. | `main.py` |
+| 1.7 | **`cli.main(argv)`** aceita argumentos, para uso programático e testes. | `cli.py` |
+| 1.8 | **`import pymupdf as fitz`.** O nome `fitz` está obsoleto e emite `FutureWarning` no PyMuPDF atual. | todos os módulos que usam PyMuPDF |
+
+## Fase 2 — Qualidade da extração (sem dependências novas)
+
+| # | Mudança | Observação |
+|---|---------|------------|
+| 2.1 | **Nova triagem da Fase 3:** texto útil após remover ruído, cobertura de imagem, conteúdo gráfico. Regra: texto nativo bom nunca é descartado. | Novos limiares em `config.py` |
+| 2.2 | **Mesclagem por página:** nativo e OCR intercalados na ordem física, com marcador por página OCR. | Depende de 2.1 (`paginas_texto`) |
+| 2.3 | **Pipeline por intervalo de páginas:** o `main.py` percorre o PDF aberto uma vez, em vez de gerar sub-documentos. | `phase2_segment.py` deixa de ser usado |
+| 2.4 | **Autochecagem:** `ocr_autocheck.json`, `ocr_raw/<num>.txt` e PNGs de páginas pendentes em `vision_pending/`; referência no `index.json`. | |
+| 2.5 | **`verificar_textos.py`:** verificação linguística por página dos `.txt` gerados, com subcomando `aplicar` para reinserir transcrições. | Ajustar imports |
+
+## Fase 3 — OCR robusto (versão enxuta do `chaos.pdf`)
+
+| # | Mudança | Observação |
+|---|---------|------------|
+| 3.1 | **Cascata de OCR:** DPI × pré-processamento × `psm`, com avaliação por volume, legibilidade e confiança média do Tesseract. | Trazer `tesseract`, `qualidade`, `orientacao`, `ocr` para `ocr/` local, sem `cache` nem `chaos.nucleo` |
+| 3.2 | **Correção de orientação** (OSD do Tesseract) para páginas escaneadas de lado. | Requer `tesseract-ocr-osd` |
+| 3.3 | **Remover `pdf2image`/`poppler`:** renderização passa a ser pelo PyMuPDF. | Atualizar README |
+| 3.4 | **Fonte com encoding corrompido:** varredura de cabeçalho por OCR na Fase 1 e `forcar_ocr` na Fase 3. | Depende de 3.1 |
+
+## Fase 4 — Opcionais
+
+- **Detecção de manuscrito** (`utils/detectar_manuscrito.py`): roteia páginas
+  manuscritas para leitura por visão. Acrescenta `opencv-python` e `numpy`.
+  Avaliar se compensa; o próprio cofre registra que o detector é enviesado
+  para cima em impresso nítido.
+- **Testes automatizados:** adaptar `tests/test_pje.py` do cofre (PDF sintético
+  com peça nativa, escaneada girada e foto sem texto).
+- **Pasta de saída colidindo no mesmo segundo** (problema já existente, também no
+  cofre): duas execuções do mesmo processo no mesmo segundo usam a mesma
+  `<processo>_<YYYYMMDD_HHMMSS>/` e o mesmo arquivo de log. Acrescentar sufixo
+  quando a pasta já existir.
+- **`requirements.txt`:** o README fala em instalação via `pip`, mas o
+  repositório não tem arquivo de dependências.
+
+## Fora do escopo
+
+Específico do fluxo do cofre, não será trazido:
+
+- `comandos.py` (registro no `cli.py` do cofre)
+- `consolidar.py` (layout `raw/` → `source/` das tarefas)
+- varredura de prompt injection (`chaos.trabalho.injecao`)
+- cache de OCR em `.__tmp/` (`chaos.pdf.cache`)
+
+## Validação de cada fase
+
+1. Rodar o pipeline num PDF sintético com TOC rica e TOC só-título.
+2. Conferir `index.json` (número CNJ completo, caminhos com `/`).
+3. Conferir `cli.py listar/obter` sobre o índice gerado.
+4. Para as fases 2 e 3: PDF com página escaneada e página girada.
