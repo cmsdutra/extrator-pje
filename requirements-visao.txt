@@ -1,0 +1,4 @@
+# Leitura por visão (opcional). Os formatos compatível com OpenAI e Gemini
+# nativo usam só a biblioteca padrão; o formato Anthropic usa o SDK oficial.
+anthropic>=2.17
+keyring>=25

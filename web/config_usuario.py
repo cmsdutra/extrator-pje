@@ -17,13 +17,7 @@ import sys
 from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
-
-def pasta_config() -> Path:
-    if sys.platform == "win32":
-        return Path(os.environ.get("APPDATA") or Path.home() / "AppData" / "Roaming") / "Extrator PJe"
-    if sys.platform == "darwin":
-        return Path.home() / "Library" / "Application Support" / "Extrator PJe"
-    return Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config") / "extrator-pje"
+from utils.pastas import pasta_config  # noqa: F401 — reexportado para a interface
 
 
 def _pasta_documentos() -> Path:

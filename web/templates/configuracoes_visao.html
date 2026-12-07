@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% block titulo %}Leitura por IA{% endblock %}
+{% block conteudo %}
+<p class="migalha"><a href="{{ url_for('configuracoes') }}">Configurações</a> ›</p>
+<h1>Leitura por IA</h1>
+
+<div class="alerta alerta-atencao">
+  <p><strong>Ao ligar, a imagem das páginas lidas é enviada ao provedor do perfil</strong> (laudos, documentos
+  pessoais, tudo o que estiver na página). Antes de usar um serviço externo, confira se as regras do seu órgão e o
+  contrato ou termos do provedor permitem enviar autos. Um servidor local (Ollama, LM Studio) mantém tudo neste
+  computador.</p>
+  <p>O texto lido pela IA passa pelo auditor de prompt injection antes de ser gravado e fica marcado como
+  <em>lida por IA</em> até alguém conferir na revisão.</p>
+</div>
+
+<section class="cartao">
+  <h2>Perfis</h2>
+  {% if linhas %}
+  <table class="tabela">
+    <thead><tr><th>Perfil</th><th>Modelo</th><th>Situação</th><th></th></tr></thead>
+    <tbody>
+    {% for l in linhas %}
+      <tr>
+        <td><strong>{{ l.perfil.nome }}</strong>{% if l.perfil.id == cv.ativo %} <span class="selo selo-ok">em uso</span>{% endif %}
+          <div class="discreto">{{ l.perfil.base_url or "endereço padrão" }}{% if l.perfil.local %} · local{% endif %}</div></td>
+        <td>{{ l.perfil.modelo or "—" }}</td>
+        <td>{% if l.problema %}<span class="selo selo-erro">incompleto</span> <span class="discreto">{{ l.problema }}</span>
+            {% else %}<span class="selo selo-ok">pronto</span>{% if l.chave %} <span class="discreto">chave {{ l.chave }}</span>{% endif %}{% endif %}</td>
+        <td class="acoes-linha">
+          <a href="{{ url_for('perfil_visao', id=l.perfil.id) }}">editar</a>
+          <form method="post" action="{{ url_for('perfil_visao_testar', pid=l.perfil.id) }}" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button type="submit" class="botao-secundario" title="Envia uma imagem pequena com o texto “Processo de teste 4821”">Testar conexão</button>
+          </form>
+          <form method="post" action="{{ url_for('perfil_visao_excluir', pid=l.perfil.id) }}" class="inline">
+            <input type="hidden" name="csrf" value="{{ csrf }}">
+            <button type="submit" class="botao-perigo">Excluir</button>
+          </form>
+        </td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+  <p class="vazio">Nenhum perfil. Escolha um provedor abaixo para começar.</p>
+  {% endif %}
+
+  <form method="get" action="{{ url_for('perfil_visao') }}" class="formulario linha">
+    <label>Novo perfil a partir de
+      <select name="predefinicao">
+        {% for chave, p in predefinicoes.items() %}<option value="{{ chave }}">{{ p.nome }}</option>{% endfor %}
+      </select>
+    </label>
+    <button type="submit">Criar</button>
+  </form>
+</section>
+
+<section class="cartao">
+  <h2>Opções</h2>
+  <form method="post" class="formulario">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <label>Perfil em uso
+      <select name="ativo">
+        <option value="">— desligada —</option>
+        {% for l in linhas %}<option value="{{ l.perfil.id }}" {% if l.perfil.id == cv.ativo %}selected{% endif %}>{{ l.perfil.nome }}</option>{% endfor %}
+      </select>
+    </label>
+    <label>Máximo de páginas por pedido de “ler todas”
+      <input type="number" name="limite_paginas" min="1" max="1000" value="{{ cv.limite_paginas }}">
+    </label>
+    <label class="caixa"><input type="checkbox" name="automatico" value="1" {% if cv.automatico %}checked{% endif %}>
+      Ler as páginas pendentes automaticamente ao fim de cada extração
+      <span class="discreto">(só depois da primeira confirmação de envio a este provedor)</span></label>
+    <button type="submit">Salvar</button>
+  </form>
+  <p class="discreto">Perfis em <code>{{ arquivo }}</code> (sem as chaves, que ficam no cofre de senhas do sistema).</p>
+</section>
+{% endblock %}

@@ -87,3 +87,17 @@ button:disabled { opacity: .6; cursor: default; }
 .revisao-texto textarea { width: 100%; font: inherit; line-height: 1.45; padding: 8px; border: 1px solid var(--borda); border-radius: var(--raio); resize: vertical; min-height: 60vh; }
 button.botao-secundario { background: var(--superficie); color: var(--texto); border-color: var(--borda); }
 .pagina-titulo .editar { font-size: .8rem; font-weight: 400; margin-left: 8px; }
+
+.barra-ia { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 0 0 16px; }
+form.inline { display: inline-flex; gap: 8px; align-items: center; margin: 0; }
+.caixa { display: inline-flex; gap: 6px; align-items: center; font-size: .9rem; }
+.acoes-linha { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.formulario.linha { flex-direction: row; align-items: flex-end; margin-top: 12px; }
+.formulario fieldset { border: 1px solid var(--borda); border-radius: var(--raio); padding: 8px 12px; display: flex; flex-direction: column; gap: 10px; }
+.formulario textarea { width: 100%; font-family: ui-monospace, monospace; font-size: .85rem; }
+.formulario details { display: flex; flex-direction: column; gap: 10px; }
+.formulario details[open] > *:not(summary) { margin-top: 10px; display: block; }
+.alerta-erro { background: #fdecea; border-left-color: var(--erro); }
+.alerta ul { margin: 6px 0; }
+.texto-proposto { white-space: pre-wrap; max-height: 40vh; overflow: auto; background: var(--superficie); padding: 8px; border: 1px solid var(--borda); }
+.formulario label.caixa { flex-direction: row; align-items: center; }

@@ -44,6 +44,7 @@ GNU General Public License for more details.
    - [Consulta de peças](#32-consulta-de-peças)
    - [Verificação de qualidade](#33-verificação-de-qualidade)
    - [Auditoria de prompt injection](#34-auditoria-de-prompt-injection)
+   - [Leitura por IA (opcional)](#35-leitura-por-ia-opcional)
 4. [Uso via tools para agentes LLM](#4-uso-via-tools-para-agentes-llm)
    - [Conceito](#41-conceito)
    - [Definições das tools](#42-definições-das-tools)
@@ -389,6 +390,51 @@ python auditar_injecao.py <arquivos ou pastas> [--all] [--json]
 ```
 
 Códigos de saída: `0` nenhum indício, `1` há achados, `2` nada a varrer.
+
+### 3.5 Leitura por IA (opcional)
+
+Páginas que o OCR não resolve (foto, manuscrito, digitalização ruim) podem ser
+lidas por um modelo de IA com visão, **de qualquer provedor**. Vem
+**desligada**; ligar é decisão de quem usa, porque **a imagem da página é
+enviada ao provedor**. Confira antes se as regras do órgão e os termos do
+provedor permitem; um servidor local (Ollama, LM Studio) mantém tudo no
+computador.
+
+```bash
+pip install -r requirements-visao.txt   # SDK da Anthropic e keyring
+```
+
+Na interface, *Configurações → Leitura por IA*: crie um **perfil** a partir de
+uma predefinição (Anthropic, OpenAI, Azure OpenAI, Gemini, Mistral, OpenRouter,
+Ollama, LM Studio) ou personalizado. Um perfil tem o **formato da API**
+(compatível com OpenAI `/chat/completions`, Anthropic Messages ou Gemini
+`generateContent`; quase todo provedor fala um deles), endereço, modelo,
+autenticação e parâmetros extras em JSON. A **chave** fica no cofre de senhas
+do sistema (Gerenciador de Credenciais do Windows, Keychain, Secret Service),
+nunca em arquivo; sem cofre, use a variável de ambiente indicada na tela.
+*Testar conexão* envia uma imagem pequena com um texto conhecido.
+
+Na revisão, **Ler esta página com IA** ou **Ler N páginas pendentes com IA**
+(até o limite configurado). A primeira leitura com um provedor externo pede
+confirmação do envio. Para cada página:
+
+1. a resposta passa pelo auditor de prompt injection; com achado ALTA ou
+   MÉDIA, **não é gravada**: a revisão mostra o alerta e o texto proposto;
+2. senão, grava com o marcador `CONTEÚDO EXTRAÍDO POR VISÃO` e a página fica
+   **lida por IA, não conferida** na revisão até alguém aceitar (ou corrigir,
+   o que vira transcrição manual);
+3. `visao.json` da extração registra perfil, modelo, data, tokens e o
+   resultado (nunca a chave nem a imagem).
+
+Opcionalmente, as pendentes são lidas sozinhas ao fim de cada extração (só
+depois da primeira confirmação de envio). Sem interface:
+
+```bash
+python ler_por_visao.py --indice <pasta>/index.json [--pagina 1003:1] [--perfil ID] [--sim]
+```
+
+Códigos de saída: `0` todas gravadas, `1` alguma não gravada (recusa, indício
+de injeção, erro), `2` erro de uso ou configuração.
 
 ---
 
@@ -764,8 +810,10 @@ extrator-pje/
 ├── verificar_textos.py      # Verificação de legibilidade por página
 ├── auditar_injecao.py       # Auditoria avulsa de prompt injection
 ├── interface.py             # Inicia a interface web local
+├── ler_por_visao.py         # Leitura por IA avulsa das páginas pendentes (opcional)
 ├── versao.py                # Versão do programa
 ├── requirements-web.txt     # Dependências da interface (Flask, waitress)
+├── requirements-visao.txt   # Dependências da leitura por IA (anthropic, keyring)
 ├── web/                     # Interface web: rotas, segurança, telas (templates/, static/)
 ├── requirements.txt         # Dependências Python
 ├── ocr/                     # OCR: Tesseract, orientação, cascata, qualidade
@@ -774,10 +822,12 @@ extrator-pje/
 │   ├── motor.py
 │   └── qualidade.py
 ├── injecao/                 # Auditoria de prompt injection (regras, PDF, texto)
+├── visao/                   # Leitura por IA: fluxo, perfis/chaves, formatos de API (formatos/)
 ├── tests/
 │   ├── test_web.py          # Testes da interface (rotas e segurança)
 │   ├── test_pipeline.py     # Testes com PDF sintético do PJe
-│   └── test_injecao.py      # Testes do auditor de prompt injection
+│   ├── test_injecao.py      # Testes do auditor de prompt injection
+│   └── test_visao.py        # Testes da leitura por IA (servidor HTTP local, sem rede)
 ├── docs/
 │   └── plano-atualizacao.md # Plano de atualização a partir do cofre
 ├── phases/
@@ -806,6 +856,7 @@ extrator-pje/
     ├── ocr_raw/<num>.txt            ← texto bruto do OCR
     ├── vision_pending/*.png         ← páginas pendentes para leitura
     ├── injecao.txt / injecao.json   ← auditoria de prompt injection
+    ├── visao.json                   ← leituras por IA (quando usada)
     └── logs/
         └── extrator_pje_*.log       ← log completo da execução
 ```

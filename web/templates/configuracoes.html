@@ -28,8 +28,19 @@
 </section>
 
 <section class="cartao">
+  <h2>Leitura por IA <span class="discreto">(opcional)</span></h2>
+  {% if leitura_ia %}
+    <p><span class="selo selo-atencao">ligada</span> Perfil <strong>{{ leitura_ia.nome }}</strong> ({{ leitura_ia.modelo }}){% if not leitura_ia.local %}: as imagens das páginas lidas são enviadas a esse provedor{% endif %}.</p>
+  {% else %}
+    <p><span class="selo selo-neutro">desligada</span> Páginas que o OCR não lê ficam para transcrição manual.</p>
+  {% endif %}
+  <p><a class="botao" href="{{ url_for('configuracoes_visao') }}">Configurar</a></p>
+</section>
+
+<section class="cartao">
   <h2>Sobre</h2>
-  <p>Extrator PJe {{ versao }}. Roda só neste computador: nenhum documento é enviado para fora.</p>
+  <p>Extrator PJe {{ versao }}. Roda neste computador; documentos só saem dele pela leitura por IA, se você a ligar
+    com um provedor externo.</p>
   <p class="discreto">Configurações em <code>{{ arquivo_config }}</code></p>
 </section>
 {% endblock %}

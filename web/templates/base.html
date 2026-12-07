@@ -24,6 +24,6 @@
     {% endwith %}
     {% block conteudo %}{% endblock %}
   </main>
-  <footer class="rodape">Extrator PJe {{ versao }} · roda só neste computador</footer>
+  <footer class="rodape">Extrator PJe {{ versao }} · {% if leitura_ia and not leitura_ia.local %}leitura por IA ligada ({{ leitura_ia.nome }}){% else %}roda só neste computador{% endif %}</footer>
 </body>
 </html>

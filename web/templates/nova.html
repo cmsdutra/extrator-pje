@@ -12,7 +12,9 @@
     <input type="file" name="pdf" accept="application/pdf,.pdf" required>
   </label>
   <button type="submit">Extrair</button>
-  <p class="discreto">O arquivo é copiado para a pasta de saída, neste computador. Nada é enviado pela internet.</p>
+  <p class="discreto">O arquivo é copiado para a pasta de saída, neste computador.
+    {% if leitura_ia and not leitura_ia.local %}Páginas só são enviadas a {{ leitura_ia.nome }} quando lidas por IA.
+    {% else %}Nada é enviado pela internet.{% endif %}</p>
 </form>
 
 {% if tarefas %}

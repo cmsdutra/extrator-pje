@@ -20,7 +20,7 @@ document.addEventListener("click", async (evento) => {
   if (!painel) return;
   const campo = (nome) => painel.querySelector(`[data-campo="${nome}"]`);
   const titulos = {
-    na_fila: "Na fila: começa quando a extração anterior terminar.",
+    na_fila: "Na fila: começa quando a tarefa anterior terminar.",
     executando: "Extraindo…",
     concluida: "Concluída.",
     cancelada: "Cancelada.",
@@ -42,6 +42,10 @@ document.addEventListener("click", async (evento) => {
     campo("titulo").textContent = titulos[d.estado] || d.estado;
     campo("barra").value = d.percentual;
     campo("descricao").textContent = d.descricao;
+    if (d.estado === "concluida" && d.destino) {
+      window.location.assign(d.destino);
+      return;
+    }
     if (d.estado === "concluida" && d.extracao) {
       window.location.assign(painel.dataset.extracaoUrl.replace("__ID__", encodeURIComponent(d.extracao)));
       return;
@@ -75,4 +79,21 @@ document.addEventListener("click", (evento) => {
   if (!botao) return;
   const campo = document.querySelector(botao.dataset.limpar);
   if (campo) { campo.value = ""; campo.focus(); }
+});
+
+// Revisão: copiar o texto proposto pela IA (bloqueado pela auditoria) para o campo.
+document.addEventListener("click", (evento) => {
+  const botao = evento.target.closest("[data-preencher]");
+  if (!botao) return;
+  const campo = document.querySelector(botao.dataset.preencher);
+  const origem = document.querySelector(botao.dataset.origem);
+  if (campo && origem) { campo.value = origem.textContent; campo.focus(); }
+});
+
+// "Ler todas com IA" usa a mesma confirmação de envio da caixa "Ler esta página".
+document.addEventListener("change", (evento) => {
+  if (evento.target.name !== "confirmo" || evento.target.type !== "checkbox") return;
+  document.querySelectorAll('[data-espelho="confirmo"]').forEach((oculto) => {
+    oculto.value = evento.target.checked ? "1" : "0";
+  });
 });

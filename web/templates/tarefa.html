@@ -1,15 +1,20 @@
 {% extends "base.html" %}
 {% block titulo %}Extração · {{ t.nome_arquivo }}{% endblock %}
 {% block conteudo %}
+{% if t.tipo == "visao" %}
+<p class="migalha"><a href="{{ url_for('extracao', id_=t.extracao) }}">Extração</a> › <a href="{{ url_for('revisao_inicio', id_=t.extracao) }}">Revisão</a> ›</p>
+{% else %}
 <p class="migalha"><a href="{{ url_for('nova') }}">Nova extração</a> ›</p>
+{% endif %}
 <h1>{{ t.nome_arquivo }}</h1>
 
 <section class="cartao andamento" id="andamento"
          data-estado-url="{{ url_for('tarefa_estado', id_=t.id) }}"
          data-extracao-url="{{ url_for('extracao', id_='__ID__') }}"
+         data-destino="{{ t.destino or '' }}"
          data-estado="{{ t.estado }}">
   <p class="andamento-estado" data-campo="titulo">
-    {% if t.estado == "na_fila" %}Na fila: começa quando a extração anterior terminar.
+    {% if t.estado == "na_fila" %}Na fila: começa quando a tarefa anterior terminar.
     {% elif t.estado == "executando" %}Extraindo…
     {% elif t.estado == "concluida" %}Concluída.
     {% elif t.estado == "cancelada" %}Cancelada.
@@ -28,8 +33,12 @@
         {{ "Cancelando…" if t.cancelamento_pedido else "Cancelar" }}</button>
     </form>
     {% endif %}
-    {% if t.estado == "concluida" %}
+    {% if t.estado == "concluida" and t.destino %}
+      <a class="botao botao-primario" href="{{ t.destino }}">Voltar à revisão</a>
+    {% elif t.estado == "concluida" %}
       <a class="botao botao-primario" href="{{ url_for('extracao', id_=t.extracao) }}">Abrir extração</a>
+    {% elif t.tipo == "visao" %}
+      <a class="botao" href="{{ url_for('revisao_inicio', id_=t.extracao) }}">Voltar à revisão</a>
     {% elif t.extracao %}
       <a class="botao" href="{{ url_for('log', id_=t.extracao) }}">Ver log</a>
     {% endif %}

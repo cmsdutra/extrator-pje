@@ -52,6 +52,11 @@ servidor local...), configurado pelo usuário e desligado por padrão.
 
 ## Fases
 
+**Ordem de execução** (decidida em 2026-12-07): 0 → 1 → 2 → 3 → **6 → 4 → 5**.
+A leitura por visão vem antes do empacotamento para o instalador do Windows
+sair completo de uma vez (SDK da Anthropic e `keyring` incluídos), e os ajustes
+da Fase 5 ficam para depois da interface inteira em uso.
+
 ### Fase 0 — Preparar o motor (sem interface)
 
 ✅ Concluída em 2026-12-07 (43 testes). Além do previsto:
@@ -176,6 +181,8 @@ pendente renderizada na página certa do PDF, transcrição gravada,
 
 ### Fase 4 — Empacotamento para Windows
 
+Feita depois da Fase 6: o pacote inclui `requirements-visao.txt`.
+
 - Spec do PyInstaller (`--onedir`, sem console) incluindo `web/templates`,
   `web/static` e a pasta `tesseract/` (binário + `por.traineddata` +
   `osd.traineddata`).
@@ -193,11 +200,36 @@ Reservada para o que aparecer no uso real (mensagens, desempenho, telas).
 
 ### Fase 6 (opcional) — Leitura por visão com modelo de IA
 
+✅ Implementada em 2026-12-07 (90 testes; 13 do motor em `tests/test_visao.py`,
+8 da interface). Conferida no servidor real com um servidor local compatível
+com OpenAI simulado: perfil criado pelo formulário, teste de conexão, leitura
+da foto pendente pela revisão, registro em `visao.json`, aceite. **Não
+testada contra provedores reais** (sem chave aqui): os formatos foram
+conferidos com servidores HTTP de teste que validam corpo, cabeçalhos e URL,
+e o formato Anthropic pelo SDK oficial (2.17) apontado para esse servidor.
+Decisões tomadas na implementação:
+
+- A imagem é renderizada do PDF da extração (não do `vision_pending/`, que
+  só tem as pendentes do OCR); lado maior ≤ 2000 px por padrão
+  (configurável), PNG ou JPEG acima de 3,5 MB.
+- O SDK 2.x da Anthropic manda a chave como `Authorization: Bearer`; o
+  formato Anthropic deixa a autenticação com o SDK.
+- "Local" (sem confirmação de envio) é decidido pelo endereço
+  (localhost/127.0.0.1/::1), nunca por marcação do usuário.
+- Leituras passam pela mesma fila das extrações (uma tarefa por vez), para
+  nunca gravar no texto de uma extração ao mesmo tempo que outra tarefa.
+- Três erros seguidos (rede, chave) interrompem "ler todas".
+- "Testar conexão" roda na própria requisição (pode levar alguns segundos com
+  modelos que raciocinam).
+- Custo: a tela mostra quantas páginas serão lidas, o limite e a média de
+  tokens das leituras anteriores da extração; o preço depende do provedor e
+  não é estimado.
+
 Hoje nenhuma fase lê imagem com IA: as páginas que o OCR não resolve ficam
 pendentes para transcrição manual (Fase 3) ou para um agente acionado à parte.
 Esta fase acrescenta a leitura automática dessas páginas por um modelo com
-visão **de qualquer provedor**, **desligada por padrão**. Pode ser feita depois da Fase 3 (usa a mesma
-tela de revisão) e antes ou depois do empacotamento.
+visão **de qualquer provedor**, **desligada por padrão**. Feita logo depois da Fase 3 (usa a mesma tela de
+revisão) e antes do empacotamento.
 
 **Princípio:** ligar é decisão explícita de quem usa. A imagem da página
 (laudo, documento pessoal) é enviada ao provedor configurado. A tela de

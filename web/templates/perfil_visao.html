@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block titulo %}Perfil · {{ perfil.nome }}{% endblock %}
+{% block conteudo %}
+<p class="migalha"><a href="{{ url_for('configuracoes') }}">Configurações</a> › <a href="{{ url_for('configuracoes_visao') }}">Leitura por IA</a> ›</p>
+<h1>{{ "Novo perfil" if novo else perfil.nome }}</h1>
+
+<form method="post" action="{{ url_for('perfil_visao') }}" class="cartao formulario" autocomplete="off">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  {% if not novo %}<input type="hidden" name="id" value="{{ perfil.id }}">{% endif %}
+
+  <label>Nome <input type="text" name="nome" value="{{ perfil.nome }}" required size="40"></label>
+  <label>Formato da API
+    <select name="formato">
+      {% for chave, rotulo in formatos.items() %}<option value="{{ chave }}" {% if chave == perfil.formato %}selected{% endif %}>{{ rotulo }}</option>{% endfor %}
+    </select>
+  </label>
+  <label>Endereço da API
+    <input type="url" name="base_url" value="{{ perfil.base_url }}" size="70" placeholder="https://…">
+    <span class="discreto">Substitua o que estiver entre &lt; &gt;. No formato Anthropic, vazio = endereço padrão.</span>
+  </label>
+  <label>Modelo <input type="text" name="modelo" value="{{ perfil.modelo }}" size="40" placeholder="nome exato do modelo no provedor">
+    <span class="discreto">Precisa ser um modelo com visão (lê imagens).</span></label>
+
+  <fieldset>
+    <legend>Autenticação</legend>
+    <label>Tipo
+      <select name="autenticacao">
+        <option value="bearer" {% if perfil.autenticacao == "bearer" %}selected{% endif %}>Authorization: Bearer &lt;chave&gt;</option>
+        <option value="cabecalho" {% if perfil.autenticacao == "cabecalho" %}selected{% endif %}>Cabeçalho com nome próprio</option>
+        <option value="nenhuma" {% if perfil.autenticacao == "nenhuma" %}selected{% endif %}>Nenhuma (servidor local)</option>
+      </select>
+    </label>
+    <label>Nome do cabeçalho <input type="text" name="nome_cabecalho" value="{{ perfil.nome_cabecalho }}" placeholder="ex.: api-key, x-goog-api-key"></label>
+    <label>Chave de API
+      <input type="password" name="chave" value="" size="50" placeholder="{{ ('atual: ' ~ chave ~ ' — deixe vazio para manter') if chave else 'cole a chave aqui' }}">
+      <span class="discreto">Guardada no cofre de senhas do sistema, nunca em arquivo. Alternativa: variável de ambiente <code>{{ variavel }}</code>.</span>
+    </label>
+    {% if chave %}<label class="caixa"><input type="checkbox" name="apagar_chave" value="1"> Apagar a chave guardada</label>{% endif %}
+  </fieldset>
+
+  <details {% if perfil.parametros_corpo or perfil.parametros_url or perfil.cabecalhos_extras %}open{% endif %}>
+    <summary>Avançado</summary>
+    <label>Parâmetros do corpo (JSON)
+      <textarea name="parametros_corpo" rows="3" spellcheck="false">{{ json_(perfil.parametros_corpo) }}</textarea>
+      <span class="discreto">Repassados ao pedido, ex.: <code>{"temperature": 0}</code>, <code>{"max_tokens": 4000}</code>.</span></label>
+    <label>Parâmetros da URL (JSON)
+      <textarea name="parametros_url" rows="2" spellcheck="false">{{ json_(perfil.parametros_url) }}</textarea>
+      <span class="discreto">ex.: <code>{"api-version": "…"}</code> do Azure.</span></label>
+    <label>Cabeçalhos extras (JSON)
+      <textarea name="cabecalhos_extras" rows="2" spellcheck="false">{{ json_(perfil.cabecalhos_extras) }}</textarea></label>
+    <label>Lado maior da imagem (px) <input type="number" name="lado_maximo" min="500" max="8000" value="{{ perfil.lado_maximo }}"></label>
+  </details>
+
+  <div class="acoes">
+    <button type="submit">Salvar perfil</button>
+    <a class="botao" href="{{ url_for('configuracoes_visao') }}">Cancelar</a>
+  </div>
+</form>
+{% endblock %}

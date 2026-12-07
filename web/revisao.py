@@ -3,7 +3,9 @@
 A lista de páginas a revisar vem de `verificar_textos.verificar_indice`: as
 pendentes do OCR (marcador de erro/alerta) e as que a verificação linguística
 acha ilegíveis ou suspeitas (fonte corrompida, OCR com lixo). Página transcrita
-(VISÃO ou TRANSCRIÇÃO MANUAL) sai da lista.
+(VISÃO ou TRANSCRIÇÃO MANUAL) sai da lista, exceto a lida por IA que ninguém
+conferiu ainda ("lida por IA, não revisada"), que volta para a lista até ser
+aceita ou corrigida.
 
 A gravação usa `verificar_textos.aplicar_transcricao(..., origem="manual")`.
 """
@@ -16,6 +18,7 @@ from pathlib import Path
 import pymupdf
 
 from verificar_textos import ErroVerificacao, aplicar_transcricao, segmentar, verificar_indice
+from visao import fluxo as visao_fluxo
 from web import extracoes
 
 MOTIVOS = {
@@ -27,6 +30,7 @@ MOTIVOS = {
     "excesso_simbolos": "muitos símbolos",
     "txt_ausente": "a peça não tem arquivo de texto",
     "txt_vazio": "o arquivo de texto está vazio",
+    "ia_nao_revisada": "lida por IA, ainda não conferida",
 }
 
 _RE_LINHA_ERRO_OCR = re.compile(r"^\[(?:ERRO|ALERTA) OCR[^\n]*\]\s*$", re.MULTILINE)
@@ -42,11 +46,25 @@ def motivos_legiveis(motivos: list[str]) -> list[str]:
 def pendencias(pasta: Path) -> tuple[list[dict], list[dict]]:
     """(páginas a revisar, peças com problema sem página definida), na ordem do índice."""
     resultado = verificar_indice(pasta / "index.json")
-    tipos = {p.get("num"): p.get("tipo") for p in resultado["dados"].get("pecas", [])}
+    entradas = {p.get("num"): p for p in resultado["dados"].get("pecas", [])}
+    ordem = {num: i for i, num in enumerate(entradas)}
+    leituras = visao_fluxo.ultima_por_pagina(pasta)
     paginas, pecas = [], []
     for p in resultado["pendencias"]:
-        item = {**p, "tipo": tipos.get(p["num"]), "motivos_legiveis": motivos_legiveis(p["motivos"])}
+        item = {**p, "tipo": (entradas.get(p["num"]) or {}).get("tipo"),
+                "motivos_legiveis": motivos_legiveis(p["motivos"]),
+                "leitura": leituras.get((p["num"], p["pagina"])) if p["pagina"] is not None else None}
         (paginas if p["pagina"] is not None else pecas).append(item)
+    ja = {(p["num"], p["pagina"]) for p in paginas}
+    for (num, pagina), leitura in leituras.items():
+        if (num, pagina) in ja or leitura.get("status") != "gravada" or leitura.get("revisada"):
+            continue
+        atual = texto_da_pagina(pasta, entradas.get(num) or {}, pagina) if num in entradas else None
+        if atual and atual["fonte"] == "visão":  # corrigida depois (manual): já foi conferida
+            paginas.append({"num": num, "pagina": pagina, "pdf_indice": None, "veredito": "ia",
+                            "motivos": ["ia_nao_revisada"], "tipo": entradas[num].get("tipo"),
+                            "motivos_legiveis": motivos_legiveis(["ia_nao_revisada"]), "leitura": leitura})
+    paginas.sort(key=lambda p: (ordem.get(p["num"], len(ordem)), p["pagina"]))
     return paginas, pecas
 
 
@@ -81,15 +99,7 @@ def texto_da_pagina(pasta: Path, entrada: dict, pagina: int) -> dict | None:
             "rotulo": extracoes.ROTULOS_FONTE.get(alvo["fonte"], alvo["fonte"])}
 
 
-def pdf_da_extracao(pasta: Path, dados: dict) -> Path | None:
-    """PDF de origem: o guardado na pasta da extração (interface) ou o do índice (linha de comando)."""
-    na_pasta = sorted(pasta.glob("*.pdf"))
-    if na_pasta:
-        return na_pasta[0]
-    origem = dados.get("arquivo_origem")
-    if origem and Path(origem).suffix.lower() == ".pdf" and Path(origem).is_file():
-        return Path(origem)
-    return None
+pdf_da_extracao = visao_fluxo.pdf_da_extracao
 
 
 def renderizar(pdf: Path, indice: int, zoom: int = ZOOM) -> bytes | None:

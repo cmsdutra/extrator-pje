@@ -12,10 +12,60 @@
   </div>
 </div>
 
-{% if item %}
+{% if leitura and leitura.status == "gravada" and not leitura.revisada and atual.fonte == "visão" %}
+<div class="alerta alerta-info">
+  <p><strong>Lida por IA</strong> ({{ leitura.modelo or leitura.modelo_pedido }}, {{ leitura.perfil }}, {{ leitura.data|replace("T", " ") }}).
+    Confira com a imagem: se estiver certo, aceite; se corrigir e gravar, vira transcrição manual.</p>
+  <form method="post" action="{{ url_for('revisao_aceitar', id_=resumo.id, num=peca.num, pagina=pagina) }}" class="inline">
+    <input type="hidden" name="csrf" value="{{ csrf }}">
+    <button type="submit">Aceitar a leitura e ir para a próxima</button>
+  </form>
+</div>
+{% elif item %}
 <p class="alerta alerta-atencao"><strong>Por que revisar:</strong> {{ item.motivos_legiveis|join("; ") }}.</p>
 {% else %}
 <p class="alerta alerta-info">Esta página não está na lista de revisão (texto atual: {{ atual.rotulo }}). Você pode corrigi-la mesmo assim.</p>
+{% endif %}
+
+{% if leitura and leitura.status == "bloqueada" and item %}
+<div class="alerta alerta-erro">
+  <p><strong>A IA leu esta página, mas a resposta tem indício de prompt injection e não foi gravada.</strong>
+    Compare com a imagem antes de usar qualquer trecho.</p>
+  <ul>{% for a in leitura.achados %}<li><span class="selo selo-erro">{{ "MÉDIA" if a.severidade == "MEDIA" else a.severidade }}</span> {{ a.detalhe }}{% if a.trecho %}: <code>{{ a.trecho }}</code>{% endif %}</li>{% endfor %}</ul>
+  <details><summary>Texto proposto pela IA</summary>
+    <pre class="texto-proposto" id="texto-proposto">{{ leitura.texto_proposto }}</pre>
+    <button type="button" class="botao-secundario" data-preencher="#texto" data-origem="#texto-proposto">Copiar para o campo de texto</button>
+  </details>
+</div>
+{% elif leitura and leitura.status in ("recusada", "erro") and item %}
+<p class="alerta alerta-atencao"><strong>Última leitura por IA ({{ leitura.data|replace("T", " ") }}) {{ "recusada" if leitura.status == "recusada" else "falhou" }}:</strong> {{ leitura.motivo }}</p>
+{% endif %}
+
+{% if perfil_ia %}
+<div class="barra-ia">
+  {% if problema_ia %}
+    <span class="discreto">Leitura por IA indisponível: {{ problema_ia }}. <a href="{{ url_for('configuracoes_visao') }}">Configurar</a></span>
+  {% else %}
+    <form method="post" action="{{ url_for('revisao_ler_ia', id_=resumo.id, num=peca.num, pagina=pagina) }}" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if not perfil_ia.envio_confirmado and not perfil_ia.local %}
+      <label class="caixa"><input type="checkbox" name="confirmo" value="1" required>
+        Entendo que a imagem desta página será enviada a <strong>{{ perfil_ia.nome }}</strong>.</label>
+      {% endif %}
+      <button type="submit">Ler esta página com IA</button>
+    </form>
+    {% if total_a_ler %}
+    <form method="post" action="{{ url_for('revisao_ler_todas', id_=resumo.id) }}" class="inline">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      {% if not perfil_ia.envio_confirmado and not perfil_ia.local %}<input type="hidden" name="confirmo" value="0" data-espelho="confirmo">{% endif %}
+      <button type="submit" class="botao-secundario">Ler {{ a_ler }} página(s) pendente(s) com IA</button>
+    </form>
+    <span class="discreto">{% if total_a_ler > a_ler %}{{ total_a_ler }} pendentes; limite de {{ limite_ia }} por pedido. {% endif %}
+      {% if media_tokens %}Média até aqui: {{ media_tokens[0] }} tokens de entrada e {{ media_tokens[1] }} de saída por página.{% endif %}
+      Perfil: {{ perfil_ia.nome }} ({{ perfil_ia.modelo }}).</span>
+    {% endif %}
+  {% endif %}
+</div>
 {% endif %}
 
 <div class="revisao">

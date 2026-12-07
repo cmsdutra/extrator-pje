@@ -10,12 +10,14 @@ Telas desta fase:
   /extracao/<id>/injecao         achados da auditoria de prompt injection
   /configuracoes                 pasta de saída, Tesseract, versão
   /extracao/<id>/revisao         revisão das páginas pendentes, uma por vez
+  /configuracoes/visao           leitura por IA: perfis de provedor, chave, opções
   /nova                          envio do PDF e fila de extrações
   /tarefa/<id>                   andamento de uma extração (consulta /estado)
 """
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import sys
@@ -33,6 +35,9 @@ if str(RAIZ) not in sys.path:
 
 from phases.phase6_agent_api import buscar_pecas  # noqa: E402
 from versao import VERSAO  # noqa: E402
+from visao import fluxo as visao_fluxo  # noqa: E402
+from visao import formatos as visao_formatos  # noqa: E402
+from visao import perfis  # noqa: E402
 from web import config_usuario, extracoes, revisao, seguranca, tarefas  # noqa: E402
 from web.extracoes import ExtracaoNaoEncontrada  # noqa: E402
 
@@ -102,6 +107,50 @@ def criar_app(
     fila = tarefas.Fila(lambda: config().saida, executor=executor)
     app.extensions["fila_extracoes"] = fila
 
+    def arquivo_visao() -> Path:
+        base = app.config["ARQUIVO_CONFIG"]
+        return (Path(base).parent if base else config_usuario.pasta_config()) / "config-visao.json"
+
+    def cfg_visao() -> perfis.ConfigVisao:
+        return perfis.carregar(arquivo_visao())
+
+    def perfil_pronto(perfil: perfis.Perfil | None) -> tuple[str | None, str | None]:
+        """(chave, problema). problema None = pronto para ler."""
+        if perfil is None:
+            return None, "a leitura por IA está desligada"
+        if perfil.problemas():
+            return None, f"o perfil {perfil.nome} está incompleto: {', '.join(perfil.problemas())}"
+        chave = perfis.obter_chave(perfil)
+        if perfil.precisa_chave and not chave:
+            return None, f"o perfil {perfil.nome} está sem chave de API"
+        return chave, None
+
+    def enfileirar_leitura(id_: str, pasta_ext: Path, alvos: list, perfil, chave, destino: str | None):
+        processo = extracoes.resumir(pasta_ext).processo
+        nome = f"Leitura por IA · {processo} ({len(alvos)} pág.)"
+
+        def trabalho(progresso, cancelar):
+            return visao_fluxo.ler_varias(pasta_ext, alvos, perfil, chave, progresso=progresso, cancelar=cancelar)
+        return fila.enfileirar_trabalho(nome, id_, trabalho, destino)
+
+    def leitura_automatica(tarefa) -> None:
+        """Após uma extração: lê as pendentes por IA, se a pessoa ligou isso."""
+        cv = cfg_visao()
+        perfil = cv.perfil()
+        if not cv.automatico or perfil is None or not (perfil.envio_confirmado or perfil.local):
+            return
+        chave, problema = perfil_pronto(perfil)
+        if problema:
+            return
+        pasta_ext = config().saida / tarefa.extracao
+        alvos = visao_fluxo.paginas_pendentes(pasta_ext)[: cv.limite_paginas]
+        if alvos:
+            with app.test_request_context():
+                destino = url_for("revisao_inicio", id_=tarefa.extracao)
+            enfileirar_leitura(tarefa.extracao, pasta_ext, alvos, perfil, chave, destino)
+
+    fila.ao_concluir = leitura_automatica
+
     def pasta(id_: str) -> Path:
         try:
             return extracoes.pasta_da_extracao(config().saida, id_)
@@ -111,6 +160,11 @@ def criar_app(
     @app.template_filter("data_hora")
     def _data_hora(valor):
         return valor.strftime("%d/%m/%Y %H:%M") if valor else "—"
+
+    @app.context_processor
+    def _leitura_ia():
+        perfil = cfg_visao().perfil()
+        return {"leitura_ia": perfil}
 
     @app.context_processor
     def _globais():
@@ -218,6 +272,20 @@ def criar_app(
     @app.get("/extracao/<id_>/revisao")
     def revisao_inicio(id_):
         p = _pasta_completa(id_)
+        leitura = fila.obter(request.args.get("leitura", ""))
+        if leitura is not None and leitura.extracao == id_ and leitura.estado == "concluida":
+            c = leitura.resultado
+            partes = [f"{c.get('gravada', 0)} gravada(s)"]
+            if c.get("bloqueada"):
+                partes.append(f"{c['bloqueada']} não gravada(s) por indício de prompt injection")
+            if c.get("recusada"):
+                partes.append(f"{c['recusada']} recusada(s) pelo modelo")
+            if c.get("erro"):
+                partes.append(f"{c['erro']} com erro")
+            texto = "Leitura por IA: " + ", ".join(partes) + "."
+            if c.get("interrompida"):
+                texto += f" Interrompida após erros seguidos: {c['interrompida']}."
+            flash(texto, "erro" if c.get("interrompida") else "ok")
         paginas, pecas_erro = revisao.pendencias(p)
         if paginas:
             return redirect(url_for("revisao_pagina", id_=id_, num=paginas[0]["num"], pagina=paginas[0]["pagina"]))
@@ -242,9 +310,76 @@ def criar_app(
             seguinte = paginas[0]
         indice_pdf = (entrada.get("pagina_inicial") or 0) + pagina - 1
         tem_pdf = revisao.pdf_da_extracao(p, extracoes.indice(p)) is not None
+        leitura = visao_fluxo.ultima_por_pagina(p).get((num, pagina))
+        cv = cfg_visao()
+        _, problema_ia = perfil_pronto(cv.perfil())
+        a_ler = [x for x in paginas if "ia_nao_revisada" not in x["motivos"]]
         return render_template("revisao.html", resumo=extracoes.resumir(p), peca=entrada, pagina=pagina,
                                atual=atual, item=item, pos=pos, total=len(paginas),
-                               anterior=anterior, seguinte=seguinte, indice_pdf=indice_pdf, tem_pdf=tem_pdf)
+                               anterior=anterior, seguinte=seguinte, indice_pdf=indice_pdf, tem_pdf=tem_pdf,
+                               leitura=leitura, perfil_ia=cv.perfil(), problema_ia=problema_ia,
+                               a_ler=min(len(a_ler), cv.limite_paginas), limite_ia=cv.limite_paginas,
+                               total_a_ler=len(a_ler), media_tokens=visao_fluxo.media_tokens(p))
+
+    def _confirmar_envio(perfil) -> bool:
+        """A primeira leitura com um provedor externo exige a confirmação explícita."""
+        if perfil.envio_confirmado or perfil.local:
+            return True
+        if request.form.get("confirmo") != "1":
+            flash(f"Para ler com IA, confirme que as imagens das páginas podem ser enviadas a {perfil.nome}.", "erro")
+            return False
+        cv = cfg_visao()
+        alvo = cv.perfil(perfil.id)
+        if alvo is not None:
+            alvo.envio_confirmado = True
+            perfis.salvar(cv, arquivo_visao())
+        return True
+
+    @app.post("/extracao/<id_>/revisao/<num>/<int:pagina>/ia")
+    def revisao_ler_ia(id_, num, pagina):
+        p = _pasta_completa(id_)
+        volta = url_for("revisao_pagina", id_=id_, num=num, pagina=pagina)
+        perfil = cfg_visao().perfil()
+        chave, problema = perfil_pronto(perfil)
+        if problema:
+            flash(f"Não dá para ler com IA: {problema}.", "erro")
+            return redirect(volta)
+        if not _confirmar_envio(perfil):
+            return redirect(volta)
+        tarefa = enfileirar_leitura(id_, p, [(num, pagina)], perfil, chave, volta)
+        return redirect(url_for("tarefa", id_=tarefa.id))
+
+    @app.post("/extracao/<id_>/revisao/ia")
+    def revisao_ler_todas(id_):
+        p = _pasta_completa(id_)
+        cv = cfg_visao()
+        perfil = cv.perfil()
+        chave, problema = perfil_pronto(perfil)
+        if problema:
+            flash(f"Não dá para ler com IA: {problema}.", "erro")
+            return redirect(url_for("revisao_inicio", id_=id_))
+        if not _confirmar_envio(perfil):
+            return redirect(request.referrer or url_for("revisao_inicio", id_=id_))
+        alvos = visao_fluxo.paginas_pendentes(p)[: cv.limite_paginas]
+        if not alvos:
+            flash("Nenhuma página pendente para ler.", "ok")
+            return redirect(url_for("revisao_inicio", id_=id_))
+        tarefa = enfileirar_leitura(id_, p, alvos, perfil, chave, None)
+        tarefa.destino = url_for("revisao_inicio", id_=id_, leitura=tarefa.id)
+        return redirect(url_for("tarefa", id_=tarefa.id))
+
+    @app.post("/extracao/<id_>/revisao/<num>/<int:pagina>/aceitar")
+    def revisao_aceitar(id_, num, pagina):
+        p = _pasta_completa(id_)
+        antes, _ = revisao.pendencias(p)
+        ordem = [(x["num"], x["pagina"]) for x in antes]
+        if visao_fluxo.marcar_revisada(p, num, pagina):
+            flash(f"Leitura por IA da página {pagina} da peça {num} aceita.", "ok")
+        depois, _ = revisao.pendencias(p)
+        prox = revisao.proxima(depois, (num, pagina), ordem)
+        if prox is None:
+            return redirect(url_for("revisao_inicio", id_=id_))
+        return redirect(url_for("revisao_pagina", id_=id_, num=prox["num"], pagina=prox["pagina"]))
 
     @app.post("/extracao/<id_>/revisao/<num>/<int:pagina>")
     def revisao_gravar(id_, num, pagina):
@@ -349,4 +484,149 @@ def criar_app(
                                arquivo_config=app.config["ARQUIVO_CONFIG"] or config_usuario.pasta_config() / "config.json",
                                tesseract=diagnostico_tesseract())
 
+    # --- leitura por IA ---------------------------------------------------
+
+    @app.route("/configuracoes/visao", methods=["GET", "POST"])
+    def configuracoes_visao():
+        cv = cfg_visao()
+        if request.method == "POST":
+            ativo = request.form.get("ativo", "")
+            cv.ativo = ativo if cv.perfil(ativo) else ""
+            try:
+                cv.limite_paginas = max(1, min(1000, int(request.form.get("limite_paginas", cv.limite_paginas))))
+            except ValueError:
+                flash("Limite de páginas inválido.", "erro")
+                return redirect(url_for("configuracoes_visao"))
+            cv.automatico = request.form.get("automatico") == "1"
+            perfis.salvar(cv, arquivo_visao())
+            flash("Leitura por IA " + ("ligada." if cv.ativo else "desligada."), "ok")
+            return redirect(url_for("configuracoes_visao"))
+        linhas = []
+        for perfil in cv.perfis:
+            chave, problema = perfil_pronto(perfil)
+            linhas.append({"perfil": perfil, "problema": problema, "chave": perfis.final_da_chave(chave)})
+        return render_template("configuracoes_visao.html", cv=cv, linhas=linhas,
+                               predefinicoes=perfis.PREDEFINICOES, arquivo=arquivo_visao())
+
+    def _json_do_form(nome: str, rotulo: str) -> dict:
+        bruto = request.form.get(nome, "").strip()
+        if not bruto:
+            return {}
+        try:
+            valor = json.loads(bruto)
+        except ValueError as exc:
+            raise ValueError(f"{rotulo}: JSON inválido ({exc.msg}, linha {exc.lineno})") from None
+        if not isinstance(valor, dict):
+            raise ValueError(f"{rotulo}: use um objeto JSON, ex.: {{\"temperature\": 0}}")
+        return valor
+
+    @app.route("/configuracoes/visao/perfil", methods=["GET", "POST"])
+    def perfil_visao():
+        cv = cfg_visao()
+        existentes = {p.id for p in cv.perfis}
+        id_ = request.values.get("id", "")
+        perfil = cv.perfil(id_) if id_ else None
+        if id_ and perfil is None:
+            abort(404)
+        if request.method == "GET":
+            if perfil is None:
+                perfil = perfis.de_predefinicao(request.args.get("predefinicao", "personalizado"), existentes)
+            chave = perfis.obter_chave(perfil) if id_ else None
+            return render_template("perfil_visao.html", perfil=perfil, novo=not id_,
+                                   formatos=visao_formatos.ROTULOS, autenticacoes=perfis.AUTENTICACOES,
+                                   chave=perfis.final_da_chave(chave),
+                                   variavel=perfis.variavel_ambiente(perfil.id),
+                                   json_=lambda d: json.dumps(d, ensure_ascii=False) if d else "")
+        novo = perfil is None
+        if novo:
+            perfil = perfis.Perfil(id=perfis.novo_id(request.form.get("nome", "") or "perfil", existentes), nome="")
+        try:
+            perfil.nome = request.form.get("nome", "").strip() or perfil.id
+            perfil.formato = request.form.get("formato", "openai")
+            if perfil.formato not in visao_formatos.ROTULOS:
+                raise ValueError("formato de API desconhecido")
+            perfil.base_url = request.form.get("base_url", "").strip()
+            perfil.modelo = request.form.get("modelo", "").strip()
+            perfil.autenticacao = request.form.get("autenticacao", "bearer")
+            if perfil.autenticacao not in perfis.AUTENTICACOES:
+                raise ValueError("autenticação desconhecida")
+            perfil.nome_cabecalho = request.form.get("nome_cabecalho", "").strip()
+            perfil.cabecalhos_extras = {str(k): str(v) for k, v in
+                                        _json_do_form("cabecalhos_extras", "Cabeçalhos extras").items()}
+            perfil.parametros_corpo = _json_do_form("parametros_corpo", "Parâmetros do corpo")
+            perfil.parametros_url = {str(k): str(v) for k, v in
+                                     _json_do_form("parametros_url", "Parâmetros da URL").items()}
+            perfil.lado_maximo = max(500, min(8000, int(request.form.get("lado_maximo") or perfis.LADO_MAXIMO)))
+            if perfil.base_url and not perfil.base_url.startswith(("https://", "http://")):
+                raise ValueError("o endereço da API deve começar com https:// (ou http:// para servidor local)")
+        except ValueError as exc:
+            flash(f"Perfil não salvo: {exc}", "erro")
+            return redirect(url_for("perfil_visao", id=id_) if id_ else
+                            url_for("perfil_visao", predefinicao="personalizado"))
+        chave = request.form.get("chave", "").strip()
+        if chave:
+            try:
+                perfis.gravar_chave(perfil, chave)
+            except perfis.SemCofre as exc:
+                flash(f"Chave não gravada: {exc}. Defina a variável de ambiente "
+                      f"{perfis.variavel_ambiente(perfil.id)} antes de abrir o programa.", "erro")
+        if request.form.get("apagar_chave") == "1":
+            perfis.apagar_chave(perfil)
+        if novo:
+            cv.perfis.append(perfil)
+            if not cv.ativo:
+                cv.ativo = perfil.id
+        perfis.salvar(cv, arquivo_visao())
+        flash(f"Perfil {perfil.nome} salvo.", "ok")
+        return redirect(url_for("configuracoes_visao"))
+
+    @app.post("/configuracoes/visao/perfil/<pid>/excluir")
+    def perfil_visao_excluir(pid):
+        cv = cfg_visao()
+        perfil = cv.perfil(pid)
+        if perfil is None:
+            abort(404)
+        perfis.apagar_chave(perfil)
+        cv.perfis = [p for p in cv.perfis if p.id != pid]
+        if cv.ativo == pid:
+            cv.ativo = ""
+        perfis.salvar(cv, arquivo_visao())
+        flash(f"Perfil {perfil.nome} excluído (e a chave apagada do cofre).", "ok")
+        return redirect(url_for("configuracoes_visao"))
+
+    @app.post("/configuracoes/visao/perfil/<pid>/testar")
+    def perfil_visao_testar(pid):
+        perfil = cfg_visao().perfil(pid)
+        if perfil is None:
+            abort(404)
+        chave, problema = perfil_pronto(perfil)
+        if problema:
+            flash(f"Teste não feito: {problema}.", "erro")
+            return redirect(url_for("configuracoes_visao"))
+        imagem = _imagem_de_teste()
+        try:
+            r = visao_formatos.obter(perfil.formato)(imagem, "image/png", perfil, chave)
+        except visao_formatos.ErroLeitura as exc:
+            flash(f"Falhou: {exc}.", "erro")
+            return redirect(url_for("configuracoes_visao"))
+        if r.recusa:
+            flash(f"O provedor respondeu, mas recusou: {r.recusa}.", "erro")
+        elif "4821" in (r.texto or ""):
+            flash(f"Conexão ok: {perfil.modelo} leu a imagem de teste.", "ok")
+        else:
+            flash(f"O provedor respondeu, mas a leitura não confere (veio: {(r.texto or '')[:80]!r}). "
+                  "O modelo tem visão?", "erro")
+        return redirect(url_for("configuracoes_visao"))
+
     return app
+
+
+def _imagem_de_teste() -> bytes:
+    """PNG pequeno com um texto conhecido, para o "Testar conexão"."""
+    import pymupdf
+    doc = pymupdf.open()
+    pagina = doc.new_page(width=420, height=120)
+    pagina.insert_text((20, 70), "Processo de teste 4821", fontsize=26)
+    png = pagina.get_pixmap(matrix=pymupdf.Matrix(1.5, 1.5)).tobytes("png")
+    doc.close()
+    return png

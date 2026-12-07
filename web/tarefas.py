@@ -13,6 +13,11 @@ O PDF enviado fica em <pasta de saída>/.entrada/<id>/ enquanto espera e
 roda; ao fim, vai para dentro da pasta da extração (o `arquivo_origem` do
 index.json é atualizado), para a revisão poder renderizar as páginas.
 Extração sem pasta (erro antes de criá-la) apaga a entrada.
+
+Além de extrações, a fila roda *trabalhos* (leitura por IA de páginas de uma
+extração já feita): `enfileirar_trabalho` com uma função
+`trabalho(progresso, cancelar) -> dict`. Passam pela mesma fila para nunca
+gravar no texto de uma extração ao mesmo tempo que outra tarefa.
 """
 
 from __future__ import annotations
@@ -39,6 +44,7 @@ ROTULOS_FASE = {
     "ocr": "Lendo páginas escaneadas (OCR)",
     "auditoria": "Procurando indícios de prompt injection",
     "indice": "Gravando o índice",
+    "visao": "Lendo com IA",
     "concluido": "Concluído",
 }
 
@@ -56,6 +62,8 @@ def percentual(a: Andamento | None) -> int:
         return 0
     if a.fase == "mapeamento":
         return 2
+    if a.fase == "visao" and a.total_pecas:
+        return int(100 * (a.peca - 1) / a.total_pecas)
     if a.fase in ("extracao", "ocr") and a.total_pecas:
         dentro = (a.pagina / a.total_paginas) if (a.fase == "ocr" and a.total_paginas) else 0.0
         return int(5 + 85 * ((a.peca - 1) + dentro) / a.total_pecas)
@@ -66,6 +74,8 @@ def descrever(a: Andamento | None) -> str:
     if a is None:
         return "Preparando"
     texto = ROTULOS_FASE.get(a.fase, a.fase)
+    if a.fase == "visao" and a.total_pecas:
+        return f"{texto} — página {a.peca} de {a.total_pecas}" + (f" ({a.detalhe})" if a.detalhe else "")
     if a.fase in ("extracao", "ocr") and a.total_pecas:
         texto += f" — peça {a.peca} de {a.total_pecas}"
         if a.detalhe:
@@ -79,7 +89,11 @@ def descrever(a: Andamento | None) -> str:
 class Tarefa:
     id: str
     nome_arquivo: str
-    pdf: Path
+    pdf: Path | None = None
+    tipo: str = "extracao"           # extracao | visao
+    trabalho: Callable[..., dict] | None = None
+    destino: str | None = None       # para onde a tela de andamento vai ao concluir
+    resultado: dict = field(default_factory=dict)
     estado: str = "na_fila"
     andamento: Andamento | None = None
     criada: float = field(default_factory=time.time)
@@ -100,7 +114,8 @@ class Tarefa:
             "id": self.id, "nome_arquivo": self.nome_arquivo, "estado": self.estado,
             "percentual": 100 if self.estado == "concluida" else percentual(self.andamento),
             "descricao": descrever(self.andamento) if self.estado == "executando" else "",
-            "extracao": self.extracao, "erro": self.erro,
+            "extracao": self.extracao, "erro": self.erro, "tipo": self.tipo, "destino": self.destino,
+            "resultado": self.resultado,
             "pendencias_ocr": self.pendencias_ocr, "injecao": self.injecao,
             "cancelamento_pedido": self.cancelar.is_set(),
             "duracao": round((self.fim or time.time()) - self.inicio) if self.inicio else None,
@@ -109,9 +124,10 @@ class Tarefa:
 
 class Fila:
     def __init__(self, pasta_saida: Callable[[], Path], executor: Executor | None = None,
-                 guardar: int = 20):
+                 guardar: int = 20, ao_concluir: Callable[[Tarefa], None] | None = None):
         self._pasta_saida = pasta_saida
         self._executor = executor or _executor_padrao
+        self.ao_concluir = ao_concluir  # chamado após cada extração concluída (leitura automática por IA)
         self._tarefas: dict[str, Tarefa] = {}
         self._ordem: deque[str] = deque()
         self._guardar = guardar
@@ -147,7 +163,14 @@ class Fila:
         return pasta
 
     def enfileirar(self, pdf: Path, nome_arquivo: str) -> Tarefa:
-        tarefa = Tarefa(id=pdf.parent.name, nome_arquivo=nome_arquivo, pdf=pdf)
+        return self._incluir(Tarefa(id=pdf.parent.name, nome_arquivo=nome_arquivo, pdf=pdf))
+
+    def enfileirar_trabalho(self, nome: str, extracao: str, trabalho: Callable[..., dict],
+                            destino: str | None = None) -> Tarefa:
+        return self._incluir(Tarefa(id=uuid.uuid4().hex, nome_arquivo=nome, tipo="visao", trabalho=trabalho,
+                                    extracao=extracao, destino=destino))
+
+    def _incluir(self, tarefa: Tarefa) -> Tarefa:
         with self._sinal:
             self._tarefas[tarefa.id] = tarefa
             self._ordem.append(tarefa.id)
@@ -164,7 +187,8 @@ class Fila:
             if tarefa.estado == "na_fila":
                 self._ordem.remove(id_)
                 tarefa.estado, tarefa.fim = "cancelada", time.time()
-                shutil.rmtree(tarefa.pdf.parent, ignore_errors=True)
+                if tarefa.pdf is not None:
+                    shutil.rmtree(tarefa.pdf.parent, ignore_errors=True)
             return True
 
     def _descartar_antigas(self) -> None:
@@ -184,6 +208,9 @@ class Fila:
             self._executar(tarefa)
 
     def _executar(self, tarefa: Tarefa) -> None:
+        if tarefa.trabalho is not None:
+            self._executar_trabalho(tarefa)
+            return
         base = self._pasta_saida()
         antes = {p.name for p in base.iterdir() if p.is_dir()} if base.is_dir() else set()
 
@@ -210,6 +237,26 @@ class Fila:
         finally:
             tarefa.fim = time.time()
             self._guardar_pdf(tarefa, base)
+        if tarefa.estado == "concluida" and self.ao_concluir is not None:
+            try:
+                self.ao_concluir(tarefa)
+            except Exception as exc:  # noqa: BLE001 — a fila não pode morrer
+                log.error("Após a extração %s: %s", tarefa.id, exc)
+
+    def _executar_trabalho(self, tarefa: Tarefa) -> None:
+        def progresso(a: Andamento) -> None:
+            tarefa.andamento = a
+
+        try:
+            tarefa.resultado = tarefa.trabalho(progresso, tarefa.cancelar) or {}
+            tarefa.estado = "concluida"
+        except ExtracaoCancelada:
+            tarefa.estado = "cancelada"
+        except Exception as exc:  # noqa: BLE001
+            log.error("Tarefa %s falhou: %s\n%s", tarefa.id, exc, traceback.format_exc())
+            tarefa.estado, tarefa.erro = "erro", f"Erro inesperado: {type(exc).__name__}: {exc}"
+        finally:
+            tarefa.fim = time.time()
 
     @staticmethod
     def _pasta_nova(base: Path, antes: set[str]) -> str | None:
