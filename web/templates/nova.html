@@ -1,0 +1,41 @@
+{% extends "base.html" %}
+{% block titulo %}Nova extração{% endblock %}
+{% block conteudo %}
+<h1>Nova extração</h1>
+<p class="discreto">Escolha o PDF exportado do PJe (autos completos, com o sumário de documentos).
+  O resultado vai para <code>{{ pasta_saida }}</code>.</p>
+
+<form class="cartao envio" method="post" enctype="multipart/form-data">
+  <input type="hidden" name="csrf" value="{{ csrf }}">
+  <label class="campo-arquivo">
+    <span>Arquivo PDF</span>
+    <input type="file" name="pdf" accept="application/pdf,.pdf" required>
+  </label>
+  <button type="submit">Extrair</button>
+  <p class="discreto">O arquivo é copiado para a pasta de saída, neste computador. Nada é enviado pela internet.</p>
+</form>
+
+{% if tarefas %}
+<h2>Extrações desta sessão</h2>
+<table class="tabela">
+  <thead><tr><th>Arquivo</th><th>Situação</th><th></th></tr></thead>
+  <tbody>
+  {% for t in tarefas %}
+    {% set d = t.como_dict() %}
+    <tr>
+      <td>{{ t.nome_arquivo }}</td>
+      <td>
+        {% if t.estado == "na_fila" %}<span class="selo selo-neutro">na fila</span>
+        {% elif t.estado == "executando" %}<span class="selo selo-atencao">em andamento · {{ d.percentual }}%</span>
+        {% elif t.estado == "concluida" %}<span class="selo selo-ok">concluída</span>
+        {% elif t.estado == "cancelada" %}<span class="selo selo-neutro">cancelada</span>
+        {% else %}<span class="selo selo-erro">erro</span> {{ t.erro }}{% endif %}
+      </td>
+      <td>{% if t.estado == "concluida" %}<a href="{{ url_for('extracao', id_=t.extracao) }}">abrir</a>
+          {% else %}<a href="{{ url_for('tarefa', id_=t.id) }}">detalhes</a>{% endif %}</td>
+    </tr>
+  {% endfor %}
+  </tbody>
+</table>
+{% endif %}
+{% endblock %}

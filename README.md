@@ -125,11 +125,18 @@ python interface.py
 ```
 
 O programa sobe um servidor **só neste computador** (`127.0.0.1`) e abre o
-navegador. Por ora mostra as extrações já feitas na pasta de saída (padrão:
-`Documentos/Extrator PJe`, configurável na própria interface), as peças com
-filtro por tipo e período, o texto de cada peça por página, os achados de
-prompt injection e o diagnóstico do Tesseract. A extração pela interface e a
-revisão das páginas pendentes vêm nas próximas fases.
+navegador. Nela é possível:
+
+- **extrair** um PDF (botão *Nova extração*): o arquivo é copiado para a pasta
+  de saída, a extração roda em segundo plano (uma por vez, as demais em fila)
+  com andamento por peça e página de OCR, e pode ser cancelada;
+- navegar pelas extrações da pasta de saída (padrão: `Documentos/Extrator PJe`,
+  configurável na própria interface), pelas peças, com filtro por tipo e
+  período, e pelo texto de cada peça, página a página;
+- ver os achados de prompt injection, o log e o diagnóstico do Tesseract.
+
+A revisão das páginas pendentes vem na próxima fase. O PDF enviado fica dentro
+da pasta da extração (`arquivo_origem` no índice aponta para ele).
 
 Segurança: o endereço aberto traz um código de acesso novo a cada
 inicialização; sem ele, nenhuma página abre (nem para outro usuário do mesmo

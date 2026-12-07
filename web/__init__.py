@@ -9,6 +9,8 @@ Telas desta fase:
   /extracao/<id>/peca/<num>      texto da peça, por página
   /extracao/<id>/injecao         achados da auditoria de prompt injection
   /configuracoes                 pasta de saída, Tesseract, versão
+  /nova                          envio do PDF e fila de extrações
+  /tarefa/<id>                   andamento de uma extração (consulta /estado)
 """
 
 from __future__ import annotations
@@ -19,7 +21,9 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from flask import Flask, abort, flash, redirect, render_template, request, send_file, url_for
+from flask import Flask, abort, flash, jsonify, redirect, render_template, request, send_file, url_for
+from werkzeug.exceptions import RequestEntityTooLarge
+from werkzeug.utils import secure_filename
 
 RAIZ = Path(__file__).resolve().parent.parent
 if str(RAIZ) not in sys.path:
@@ -27,7 +31,7 @@ if str(RAIZ) not in sys.path:
 
 from phases.phase6_agent_api import buscar_pecas  # noqa: E402
 from versao import VERSAO  # noqa: E402
-from web import config_usuario, extracoes, seguranca  # noqa: E402
+from web import config_usuario, extracoes, seguranca, tarefas  # noqa: E402
 from web.extracoes import ExtracaoNaoEncontrada  # noqa: E402
 
 
@@ -66,12 +70,18 @@ def diagnostico_tesseract() -> dict:
     return {"ok": not faltam, "caminho": caminho, "idiomas": idiomas, "mensagem": mensagem}
 
 
+#: Maior PDF aceito no envio. Exportações do PJe com centenas de páginas
+#: escaneadas passam de 500 MB.
+LIMITE_PDF = 2 * 1024 ** 3
+
+
 def criar_app(
     *,
     token: str | None = None,
     porta: int = 0,
     arquivo_config: Path | None = None,
     testes: bool = False,
+    executor: tarefas.Executor | None = None,
 ) -> Flask:
     app = Flask(__name__)
     app.config.update(
@@ -80,12 +90,15 @@ def criar_app(
         ARQUIVO_CONFIG=arquivo_config,
         SECRET_KEY=os.urandom(32),   # só para as mensagens de flash
         TESTING=testes,
-        MAX_CONTENT_LENGTH=1024 * 1024,  # formulários desta fase são pequenos
+        MAX_CONTENT_LENGTH=LIMITE_PDF,
     )
     seguranca.instalar(app)
 
     def config() -> config_usuario.ConfigUsuario:
         return config_usuario.carregar(app.config["ARQUIVO_CONFIG"])
+
+    fila = tarefas.Fila(lambda: config().saida, executor=executor)
+    app.extensions["fila_extracoes"] = fila
 
     def pasta(id_: str) -> Path:
         try:
@@ -112,10 +125,65 @@ def criar_app(
         return render_template("erro.html", titulo="Requisição recusada",
                                mensagem=getattr(erro, "description", "")), erro.code
 
+    @app.errorhandler(RequestEntityTooLarge)
+    def _grande_demais(_):
+        flash(f"Arquivo grande demais (limite de {LIMITE_PDF // 1024 ** 3} GB).", "erro")
+        return redirect(url_for("nova"))
+
     @app.get("/")
     def inicio():
         cfg = config()
-        return render_template("inicio.html", extracoes=extracoes.listar(cfg.saida), pasta_saida=cfg.saida)
+        ativas = [t for t in fila.listar() if t.ativa]
+        return render_template("inicio.html", extracoes=extracoes.listar(cfg.saida), pasta_saida=cfg.saida,
+                               ativas=ativas)
+
+    @app.get("/nova")
+    def nova():
+        return render_template("nova.html", tarefas=fila.listar(), pasta_saida=config().saida)
+
+    @app.post("/nova")
+    def nova_enviar():
+        arquivo = request.files.get("pdf")
+        if arquivo is None or not arquivo.filename:
+            flash("Escolha o arquivo PDF do processo.", "erro")
+            return redirect(url_for("nova"))
+        nome = secure_filename(arquivo.filename) or "processo.pdf"
+        if not nome.lower().endswith(".pdf"):
+            nome += ".pdf"
+        if arquivo.stream.read(5) != b"%PDF-":
+            flash(f"“{arquivo.filename}” não é um PDF.", "erro")
+            return redirect(url_for("nova"))
+        arquivo.stream.seek(0)
+        try:
+            entrada = fila.entrada()
+            destino = entrada / nome
+            arquivo.save(destino)
+        except OSError as exc:
+            flash(f"Não foi possível gravar o PDF na pasta de saída: {exc}", "erro")
+            return redirect(url_for("nova"))
+        tarefa = fila.enfileirar(destino, arquivo.filename)
+        return redirect(url_for("tarefa", id_=tarefa.id))
+
+    def obter_tarefa(id_: str) -> tarefas.Tarefa:
+        tarefa = fila.obter(id_)
+        if tarefa is None:
+            abort(404)
+        return tarefa
+
+    @app.get("/tarefa/<id_>")
+    def tarefa(id_):
+        return render_template("tarefa.html", t=obter_tarefa(id_).como_dict())
+
+    @app.get("/tarefa/<id_>/estado")
+    def tarefa_estado(id_):
+        return jsonify(obter_tarefa(id_).como_dict())
+
+    @app.post("/tarefa/<id_>/cancelar")
+    def tarefa_cancelar(id_):
+        obter_tarefa(id_)
+        if fila.cancelar(id_):
+            flash("Cancelamento pedido. A extração para no próximo ponto seguro.", "ok")
+        return redirect(url_for("tarefa", id_=id_))
 
     @app.get("/extracao/<id_>")
     def extracao(id_):

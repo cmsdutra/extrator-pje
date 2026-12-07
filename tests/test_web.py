@@ -236,3 +236,147 @@ class TesteConfigUsuario(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def _pdf_nativo(destino: Path, com_toc: bool = True) -> Path:
+    import pymupdf
+    doc = pymupdf.open()
+    pagina = doc.new_page()
+    for i, linha in enumerate(["EXCELENTISSIMO SENHOR JUIZ FEDERAL", "FULANO DE TAL vem propor a presente acao",
+                               "em face do INSTITUTO NACIONAL DO SEGURO SOCIAL", "Termos em que pede deferimento."]):
+        pagina.insert_text((60, 90 + 28 * i), linha, fontsize=13)
+    if com_toc:
+        doc.set_toc([[1, "Petição inicial | Petição inicial | NUM: 1001 | 01/03/2026 10:00", 1]])
+    doc.set_metadata({"title": "PROCESSO: 1000003-01.2026.4.01.4300 - PROCEDIMENTO COMUM"})
+    doc.save(destino)
+    return destino
+
+
+def _esperar(fila, id_, estados=("concluida", "erro", "cancelada"), limite=60.0):
+    import time
+    fim = time.time() + limite
+    while time.time() < fim:
+        t = fila.obter(id_)
+        if t and t.estado in estados:
+            return t
+        time.sleep(0.05)
+    raise AssertionError(f"tarefa {id_} não chegou a {estados}: {fila.obter(id_).estado}")
+
+
+@unittest.skipUnless(FLASK_OK, "Flask indisponível")
+class TesteNovaExtracao(unittest.TestCase):
+
+    def setUp(self):
+        from web import config_usuario
+        self._tmp = tempfile.TemporaryDirectory()
+        self.raiz = Path(self._tmp.name)
+        self.saida = self.raiz / "saida"
+        self.arquivo_config = self.raiz / "config.json"
+        config_usuario.salvar(config_usuario.ConfigUsuario(pasta_saida=str(self.saida)), self.arquivo_config)
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def app(self, executor=None):
+        from web import criar_app
+        app = criar_app(token=TOKEN, porta=PORTA, arquivo_config=self.arquivo_config, testes=True,
+                        executor=executor)
+        cliente = app.test_client()
+        cliente.get("/entrar", query_string={"token": TOKEN}, base_url=BASE)
+        return app, cliente, app.extensions["fila_extracoes"]
+
+    def enviar(self, cliente, caminho: Path, csrf=True):
+        dados = {"pdf": (caminho.open("rb"), caminho.name)}
+        if csrf:
+            dados["csrf"] = TOKEN
+        return cliente.post("/nova", data=dados, content_type="multipart/form-data", base_url=BASE)
+
+    def test_recusa_arquivo_que_nao_e_pdf_e_envio_sem_csrf(self):
+        _, cliente, fila = self.app()
+        falso = self.raiz / "nao.pdf"
+        falso.write_text("isto não é PDF")
+        r = self.enviar(cliente, falso)
+        self.assertEqual(r.location, "/nova")
+        self.assertIn("não é um PDF", cliente.get("/nova", base_url=BASE).get_data(as_text=True))
+        self.assertEqual(fila.listar(), [])
+        self.assertEqual(self.enviar(cliente, _pdf_nativo(self.raiz / "a.pdf"), csrf=False).status_code, 403)
+
+    def test_extracao_real_ate_o_fim(self):
+        _, cliente, fila = self.app()
+        r = self.enviar(cliente, _pdf_nativo(self.raiz / "processo.pdf"))
+        id_ = r.location.rsplit("/", 1)[-1]
+        self.assertTrue(r.location.startswith("/tarefa/"))
+        t = _esperar(fila, id_)
+        self.assertEqual(t.estado, "concluida", t.erro)
+        estado = cliente.get(f"/tarefa/{id_}/estado", base_url=BASE).get_json()
+        self.assertEqual((estado["estado"], estado["percentual"]), ("concluida", 100))
+        pasta = self.saida / t.extracao
+        self.assertTrue(pasta.name.startswith("1000003-01.2026.4.01.4300_"))
+        indice = json.loads((pasta / "index.json").read_text(encoding="utf-8"))
+        self.assertEqual(Path(indice["arquivo_origem"]), (pasta / "processo.pdf").resolve())
+        self.assertTrue((pasta / "processo.pdf").is_file())
+        self.assertFalse(any((self.saida / ".entrada").iterdir()))  # entrada limpa
+        html = cliente.get("/", base_url=BASE).get_data(as_text=True)
+        self.assertIn("1000003-01.2026.4.01.4300", html)
+        self.assertNotIn(".entrada", html)
+
+    def test_pdf_sem_pecas_vira_erro_legivel(self):
+        _, cliente, fila = self.app()
+        id_ = self.enviar(cliente, _pdf_nativo(self.raiz / "sem.pdf", com_toc=False)).location.rsplit("/", 1)[-1]
+        t = _esperar(fila, id_)
+        self.assertEqual(t.estado, "erro")
+        self.assertIn("Nenhuma peça", t.erro)
+        html = cliente.get(f"/tarefa/{id_}", base_url=BASE).get_data(as_text=True)
+        self.assertIn("Nenhuma peça", html)
+        self.assertIn("Ver log", html)  # a pasta incompleta tem o log
+
+    def test_fila_andamento_e_cancelamento(self):
+        import threading
+        from utils.execucao import Andamento, ExtracaoCancelada
+        liberar = threading.Event()
+        em_execucao = threading.Event()
+
+        def executor_falso(pdf, base, progresso=None, cancelar=None):
+            progresso(Andamento("ocr", 2, 4, "1002", 1, 2, detalhe="Laudo"))
+            em_execucao.set()
+            while not liberar.is_set():
+                if cancelar.is_set():
+                    raise ExtracaoCancelada()
+                liberar.wait(0.02)
+            return {"output_dir": base / "x", "pendencias_ocr": 0, "injecao": {}}
+
+        _, cliente, fila = self.app(executor_falso)
+        id1 = self.enviar(cliente, _pdf_nativo(self.raiz / "um.pdf")).location.rsplit("/", 1)[-1]
+        id2 = self.enviar(cliente, _pdf_nativo(self.raiz / "dois.pdf")).location.rsplit("/", 1)[-1]
+        self.assertTrue(em_execucao.wait(5))
+        d1 = cliente.get(f"/tarefa/{id1}/estado", base_url=BASE).get_json()
+        self.assertEqual(d1["estado"], "executando")
+        self.assertEqual(d1["descricao"], "Lendo páginas escaneadas (OCR) — peça 2 de 4 (Laudo), página 1 de 2")
+        self.assertEqual(d1["percentual"], 5 + int(85 * 1.5 / 4))
+        self.assertEqual(fila.obter(id2).estado, "na_fila")
+        self.assertIn("Na fila", cliente.get("/", base_url=BASE).get_data(as_text=True))
+
+        # cancelar na fila: sai sem rodar e apaga a entrada
+        cliente.post(f"/tarefa/{id2}/cancelar", data={"csrf": TOKEN}, base_url=BASE)
+        self.assertEqual(fila.obter(id2).estado, "cancelada")
+        self.assertFalse((self.saida / ".entrada" / id2).exists())
+        # cancelar em execução: o pipeline para no próximo ponto de checagem
+        self.assertEqual(cliente.post(f"/tarefa/{id1}/cancelar", base_url=BASE).status_code, 403)  # sem csrf
+        cliente.post(f"/tarefa/{id1}/cancelar", data={"csrf": TOKEN}, base_url=BASE)
+        self.assertEqual(_esperar(fila, id1).estado, "cancelada")
+        self.assertEqual(cliente.get("/tarefa/naoexiste/estado", base_url=BASE).status_code, 404)
+
+
+@unittest.skipUnless(FLASK_OK, "Flask indisponível")
+class TesteAndamento(unittest.TestCase):
+
+    def test_percentual_e_descricao(self):
+        from utils.execucao import Andamento
+        from web.tarefas import descrever, percentual
+        self.assertEqual(percentual(None), 0)
+        self.assertEqual(percentual(Andamento("mapeamento")), 2)
+        self.assertEqual(percentual(Andamento("extracao", 1, 10, "1")), 5)
+        self.assertEqual(percentual(Andamento("extracao", 10, 10, "1")), 5 + int(85 * 9 / 10))
+        self.assertEqual(percentual(Andamento("concluido", 10, 10)), 100)
+        self.assertEqual(descrever(Andamento("extracao", 3, 12, "1", detalhe="Decisão")),
+                         "Extraindo o texto — peça 3 de 12 (Decisão)")

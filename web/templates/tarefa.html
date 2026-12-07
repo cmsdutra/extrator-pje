@@ -1,0 +1,39 @@
+{% extends "base.html" %}
+{% block titulo %}Extração · {{ t.nome_arquivo }}{% endblock %}
+{% block conteudo %}
+<p class="migalha"><a href="{{ url_for('nova') }}">Nova extração</a> ›</p>
+<h1>{{ t.nome_arquivo }}</h1>
+
+<section class="cartao andamento" id="andamento"
+         data-estado-url="{{ url_for('tarefa_estado', id_=t.id) }}"
+         data-extracao-url="{{ url_for('extracao', id_='__ID__') }}"
+         data-estado="{{ t.estado }}">
+  <p class="andamento-estado" data-campo="titulo">
+    {% if t.estado == "na_fila" %}Na fila: começa quando a extração anterior terminar.
+    {% elif t.estado == "executando" %}Extraindo…
+    {% elif t.estado == "concluida" %}Concluída.
+    {% elif t.estado == "cancelada" %}Cancelada.
+    {% else %}Não foi possível concluir a extração.{% endif %}
+  </p>
+  <progress max="100" value="{{ t.percentual }}" data-campo="barra">{{ t.percentual }}%</progress>
+  <p class="discreto" data-campo="descricao">{{ t.descricao }}</p>
+
+  <p class="aviso aviso-erro" data-campo="erro" {% if not t.erro %}hidden{% endif %}>{{ t.erro or "" }}</p>
+
+  <div class="acoes">
+    {% if t.estado in ("na_fila", "executando") %}
+    <form method="post" action="{{ url_for('tarefa_cancelar', id_=t.id) }}" data-campo="cancelar">
+      <input type="hidden" name="csrf" value="{{ csrf }}">
+      <button type="submit" class="botao-perigo" {% if t.cancelamento_pedido %}disabled{% endif %}>
+        {{ "Cancelando…" if t.cancelamento_pedido else "Cancelar" }}</button>
+    </form>
+    {% endif %}
+    {% if t.estado == "concluida" %}
+      <a class="botao botao-primario" href="{{ url_for('extracao', id_=t.extracao) }}">Abrir extração</a>
+    {% elif t.extracao %}
+      <a class="botao" href="{{ url_for('log', id_=t.extracao) }}">Ver log</a>
+    {% endif %}
+  </div>
+  <noscript><p class="discreto">Atualize a página para ver o andamento.</p></noscript>
+</section>
+{% endblock %}

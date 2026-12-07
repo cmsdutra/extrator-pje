@@ -63,3 +63,15 @@ input { font: inherit; padding: 5px 8px; border: 1px solid var(--borda); border-
 .pagina pre { margin: 0; white-space: pre-wrap; word-wrap: break-word; font-family: var(--fonte); font-size: 15px; }
 .pagina-ocr { background: #fbfcff; }
 .pagina-pendente { background: var(--atencao-fundo); }
+
+.cabecalho { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.botao-primario { background: var(--destaque); color: var(--destaque-texto); border-color: var(--destaque); }
+.botao-primario:hover { color: var(--destaque-texto); }
+button.botao-perigo { background: var(--superficie); color: var(--erro); border-color: var(--erro); }
+button:disabled { opacity: .6; cursor: default; }
+.alerta-info { background: #e8f0fc; border-left-color: var(--destaque); }
+.envio { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.campo-arquivo { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--discreto); }
+.campo-arquivo input { font-size: 1rem; padding: 8px; background: var(--fundo); }
+.andamento progress { width: 100%; height: 14px; accent-color: var(--destaque); }
+.andamento-estado { font-weight: 600; margin: 0 0 8px; }

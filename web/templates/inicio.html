@@ -1,12 +1,23 @@
 {% extends "base.html" %}
 {% block titulo %}Extrações{% endblock %}
 {% block conteudo %}
-<h1>Extrações</h1>
+<div class="cabecalho">
+  <h1>Extrações</h1>
+  <a class="botao botao-primario" href="{{ url_for('nova') }}">Nova extração</a>
+</div>
 <p class="discreto">Pasta de saída: <code>{{ pasta_saida }}</code> · <a href="{{ url_for('configuracoes') }}">alterar</a></p>
+
+{% for t in ativas %}
+<p class="alerta alerta-info">
+  {{ "Extraindo" if t.estado == "executando" else "Na fila" }}: <strong>{{ t.nome_arquivo }}</strong>
+  {% if t.estado == "executando" %}({{ t.como_dict().percentual }}%){% endif %}
+  · <a href="{{ url_for('tarefa', id_=t.id) }}">acompanhar</a>
+</p>
+{% endfor %}
 
 {% if not extracoes %}
   <div class="vazio">
-    <p>Nenhuma extração encontrada nesta pasta.</p>
+    <p>Nenhuma extração encontrada nesta pasta. <a href="{{ url_for('nova') }}">Fazer a primeira</a>.</p>
     <p class="discreto">Extrações feitas pela linha de comando aparecem aqui se forem gravadas nesta pasta
       (<code>python main.py processo.pdf --output "{{ pasta_saida }}"</code>).</p>
   </div>

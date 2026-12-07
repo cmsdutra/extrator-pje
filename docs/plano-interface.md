@@ -133,6 +133,21 @@ tela de todas as telas. Diferenças em relação ao previsto:
 
 ### Fase 2 — Nova extração
 
+✅ Concluída em 2026-12-07 (20 testes da interface; 63 no total). Conferida no
+servidor real: envio por formulário, andamento peça a peça e página a página de
+OCR, PDF de 4 peças em 21 s. Detalhes da implementação:
+
+- `web/tarefas.py`: fila com uma thread; estados `na_fila`, `executando`,
+  `concluida`, `erro`, `cancelada`; cancelar na fila não chega a rodar.
+- O PDF enviado espera em `<saída>/.entrada/<id>/` (pasta oculta, ignorada na
+  lista) e, ao fim, vai para dentro da pasta da extração, com
+  `arquivo_origem` atualizado no índice: a revisão (Fase 3) e
+  `verificar_textos --render` acham o PDF. Entradas órfãs de uma execução
+  anterior do programa são apagadas ao iniciar.
+- Envio recusa arquivo que não começa com `%PDF-`; limite de 2 GB.
+- Página de andamento consulta `/tarefa/<id>/estado` (JSON) a cada 1,5 s e
+  abre a extração ao concluir; sem JavaScript, basta recarregar.
+
 - Tela 2: envio do PDF (cópia para a pasta de trabalho), fila de tarefas,
   andamento e cancelamento.
 - Erros do motor (`FileNotFoundError`, `RuntimeError`, Tesseract ausente)
