@@ -79,7 +79,7 @@ sudo apt install poppler-utils tesseract-ocr tesseract-ocr-por
 
 ```bash
 # Clonar ou copiar o projeto
-cd extrator_pje
+cd extrator-pje
 
 # Criar e ativar o ambiente virtual
 python3 -m venv .venv
@@ -618,7 +618,7 @@ facilitando auditoria e diagnóstico posterior.
 **Código-fonte** (pasta do projeto — não acumula saídas):
 
 ```
-extrator_pje/
+extrator-pje/
 ├── main.py                  # Orquestrador do pipeline completo
 ├── cli.py                   # Interface de linha de comando para consultas
 ├── config.py                # Constantes e parâmetros configuráveis
