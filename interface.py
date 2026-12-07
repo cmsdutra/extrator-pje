@@ -11,6 +11,7 @@ Requer as dependências de requirements-web.txt (Flask, waitress).
 """
 
 import argparse
+import logging
 import socket
 import sys
 import threading
@@ -24,6 +25,22 @@ def _porta_livre() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def preparar_log() -> None:
+    """Uma linha por mensagem no terminal.
+
+    `waitress.serve` chama `logging.basicConfig()`, que põe no logger raiz um
+    segundo canal de saída; os loggers do extrator já têm o seu (logger.py) e
+    repassam ao raiz (onde fica o arquivo de log da extração). Resultado: toda
+    linha saía duas vezes. Com um handler no raiz, o basicConfig não faz nada;
+    o waitress ganha o mesmo canal dos demais.
+    """
+    from logger import get_logger
+    raiz = logging.getLogger()
+    if not raiz.handlers:
+        raiz.addHandler(logging.NullHandler())
+    get_logger("waitress")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,6 +66,7 @@ def main(argv: list[str] | None = None) -> int:
     print("Extrator PJe — interface local")
     print(f"Endereço: {endereco}")
     print("Mantenha esta janela aberta enquanto usa. Ctrl+C para encerrar.")
+    preparar_log()
     if not args.sem_navegador:
         threading.Timer(0.8, webbrowser.open, args=(endereco,)).start()
     serve(app, host="127.0.0.1", port=porta, threads=4, ident="Extrator PJe")

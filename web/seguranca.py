@@ -23,7 +23,7 @@ import secrets
 from flask import Flask, abort, current_app, redirect, render_template, request, url_for
 
 COOKIE = "extrator_pje_acesso"
-LIVRES = {"entrar", "static", "sem_acesso"}
+LIVRES = {"entrar", "static", "sem_acesso", "saude"}
 
 
 def novo_token() -> str:
@@ -70,6 +70,12 @@ def instalar(app: Flask) -> None:
         resposta.set_cookie(COOKIE, current_app.config["TOKEN_ACESSO"],
                             httponly=True, samesite="Strict", secure=False, path="/")
         return resposta
+
+    @app.get("/saude")
+    def saude():
+        """Para uma segunda cópia do programa saber que esta já está aberta.
+        Só o identificador aleatório desta execução, nada dos autos."""
+        return {"app": "extrator-pje", "instancia": current_app.config.get("INSTANCIA", "")}
 
     @app.get("/sem-acesso")
     def sem_acesso():

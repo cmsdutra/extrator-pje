@@ -663,3 +663,31 @@ class TesteLeituraIA(BaseWeb):
         [leitura] = self.fila().listar()
         self.assertEqual(_esperar(self.fila(), leitura.id).resultado["gravada"], 1)
         self.assertIn("CONTEÚDO EXTRAÍDO POR VISÃO | PÁG. 2", self.texto_1001())
+
+
+class TesteLogDaInterface(unittest.TestCase):
+
+    def test_cada_mensagem_sai_uma_vez_mesmo_com_basicconfig_da_waitress(self):
+        import contextlib
+        import io
+        import logging
+        import interface
+        from logger import get_logger
+        raiz = logging.getLogger()
+        antes = list(raiz.handlers)
+        for h in antes:
+            raiz.removeHandler(h)
+        saida, erros = io.StringIO(), io.StringIO()
+        try:
+            with contextlib.redirect_stdout(saida), contextlib.redirect_stderr(erros):
+                interface.preparar_log()
+                logging.basicConfig()  # o que waitress.serve faz
+                log = get_logger("teste.log.interface.unico")
+                log.handlers[0].stream = saida
+                log.warning("mensagem única")
+        finally:
+            for h in list(raiz.handlers):
+                raiz.removeHandler(h)
+            for h in antes:
+                raiz.addHandler(h)
+        self.assertEqual((saida.getvalue() + erros.getvalue()).count("mensagem única"), 1)

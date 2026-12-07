@@ -89,6 +89,29 @@ e, no Windows, as pastas de instalação padrão.
 
 ## 2. Instalação
 
+### Windows (sem Python)
+
+Baixe o instalador `ExtratorPJe-<versão>-instalador.exe` na página de
+[releases](https://github.com/cmsdutra/extrator-pje/releases) e execute. Não
+precisa de administrador nem de instalar Python ou Tesseract: vêm junto (com
+português). Abra **Extrator PJe** pelo menu Iniciar; a interface abre no
+navegador e uma janelinha permite reabri-lo, abrir a pasta de saída e
+encerrar. Abrir o programa de novo reabre a mesma interface.
+
+Alternativa sem instalar: o `ExtratorPJe-<versão>-windows-portatil.zip`
+(descompacte e abra `Extrator PJe.exe`). Para conferir a instalação, num
+terminal na pasta do programa: `extrator-pje --diagnostico`. Sem terminal, o
+log da interface fica em `%APPDATA%\Extrator PJe\logs\interface.log`.
+
+**Gerar o pacote:** o GitHub Actions (`.github/workflows/windows.yml`) roda os
+testes no Windows, monta a pasta com PyInstaller e o Tesseract
+(`empacotamento/construir.py`), confere o pacote com `--diagnostico`, gera o
+ZIP e o instalador (Inno Setup, `empacotamento/instalador.iss`), instala numa
+pasta com acento e espaço e roda o diagnóstico de novo. Em tag `v*`, publica a
+release. Licenças dos componentes vão na pasta `licencas/` do pacote.
+
+### Linux / linha de comando
+
 ```bash
 # Clonar ou copiar o projeto
 cd extrator-pje

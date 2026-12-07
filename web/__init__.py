@@ -93,6 +93,7 @@ def criar_app(
     app = Flask(__name__)
     app.config.update(
         TOKEN_ACESSO=token or seguranca.novo_token(),
+        INSTANCIA=seguranca.novo_token()[:16],
         HOSTS_PERMITIDOS={f"127.0.0.1:{porta}", f"localhost:{porta}"},
         ARQUIVO_CONFIG=arquivo_config,
         SECRET_KEY=os.urandom(32),   # só para as mensagens de flash

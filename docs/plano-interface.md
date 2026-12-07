@@ -183,6 +183,31 @@ pendente renderizada na página certa do PDF, transcrição gravada,
 
 Feita depois da Fase 6: o pacote inclui `requirements-visao.txt`.
 
+🔧 Em andamento (2026-12-07). Pronto e conferido no Linux: o pacote montado
+pelo PyInstaller passa no próprio diagnóstico usando o Tesseract embutido
+(254 MB, sendo 105 MB do PyMuPDF). Falta rodar no Windows (GitHub Actions) e
+o teste manual numa máquina Windows. Decisões:
+
+- **`aplicativo.py`** é o programa do executável: sem terminal, então uma
+  **janela de controle** (tkinter) reabre o navegador, abre a pasta de saída e
+  encerra (pede confirmação com extração em andamento); **uma cópia só**
+  (`instancia.json` na pasta de configuração, permissão 600, conferido pela
+  rota `/saude`, que não exige login e só devolve um identificador
+  aleatório); sem terminal, o log vai para `logs/interface.log` na pasta de
+  configuração; **`--diagnostico`** extrai um PDF sintético com página
+  escaneada e confere o OCR, as telas, o cofre de senhas e os formatos de IA.
+- Dois executáveis na mesma pasta: `Extrator PJe.exe` (sem terminal) e
+  `extrator-pje.exe` (com terminal, para diagnóstico e suporte).
+- Tesseract do pacote de Chocolatey (build da UB Mannheim) com
+  `por.traineddata` do `tessdata_fast` (o mesmo do Ubuntu); só `por`, `osd` e
+  as configurações `txt`/`tsv` vão no pacote.
+- O CI instala o instalador numa pasta **com acento e espaço**, sem
+  administrador, e roda o diagnóstico do programa instalado.
+- Licenças: `LICENSE` (GPL-3.0, que faltava no repositório), componentes
+  Python via `pip-licenses`, Tesseract (Apache-2.0).
+- `waitress.serve` duplicava as linhas de log no terminal (chama
+  `logging.basicConfig()`); corrigido em `interface.preparar_log`.
+
 - Spec do PyInstaller (`--onedir`, sem console) incluindo `web/templates`,
   `web/static` e a pasta `tesseract/` (binário + `por.traineddata` +
   `osd.traineddata`).

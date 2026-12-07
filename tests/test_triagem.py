@@ -11,12 +11,19 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-logging.disable(logging.CRITICAL)
 
 import pymupdf  # noqa: E402
 
 from phases.phase3_extract import extrair_peca, restaurar_reserva_nativa  # noqa: E402
 from utils.ruido_pje import linhas_repetidas, remover_ruido_pje  # noqa: E402
+
+def setUpModule():
+    logging.disable(logging.CRITICAL)
+
+
+def tearDownModule():
+    logging.disable(logging.NOTSET)
+
 
 CARIMBO = [
     "Certifico o registro sob o no 1.097.169/25-0 em 28/03/2025 da empresa EXEMPLO COMERCIO LTDA,",

@@ -1,0 +1,82 @@
+# Pacote do Windows: testes, pasta pronta (PyInstaller + Tesseract), diagnóstico
+# do pacote, ZIP portátil e instalador (Inno Setup). Em tag v*, publica a release.
+name: Pacote Windows
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+    branches: [main, interface-web]
+    paths-ignore: ["docs/**", "**.md"]
+
+permissions:
+  contents: write
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Tesseract (com português)
+        shell: pwsh
+        run: |
+          choco install tesseract -y --no-progress
+          $dir = "C:\Program Files\Tesseract-OCR"
+          Invoke-WebRequest "https://github.com/tesseract-ocr/tessdata_fast/raw/main/por.traineddata" `
+            -OutFile "$dir\tessdata\por.traineddata"
+          & "$dir\tesseract.exe" --version
+          & "$dir\tesseract.exe" --list-langs
+          "TESSERACT_DIR=$dir" >> $env:GITHUB_ENV
+
+      - name: Dependências
+        run: python -m pip install -r requirements.txt -r requirements-web.txt -r requirements-visao.txt -r requirements-build.txt
+
+      - name: Testes
+        run: python -m unittest discover -s tests -v
+
+      - name: Pacote (PyInstaller, Tesseract, licenças, diagnóstico, ZIP)
+        run: python empacotamento/construir.py --tesseract "$env:TESSERACT_DIR"
+
+      - name: Instalador (Inno Setup)
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            choco install innosetup -y --no-progress
+            $env:Path += ";C:\Program Files (x86)\Inno Setup 6"
+          }
+          $versao = python -c "from versao import VERSAO; print(VERSAO)"
+          iscc /DVersao=$versao empacotamento\instalador.iss
+
+      - name: Teste do instalador (instala sem administrador e roda o diagnóstico)
+        shell: pwsh
+        run: |
+          $instalador = Get-ChildItem dist\ExtratorPJe-*-instalador.exe | Select-Object -First 1
+          $destino = "$env:LOCALAPPDATA\Programs\Extrator PJe Teste Ação"
+          Start-Process $instalador.FullName -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/CURRENTUSER", "/DIR=`"$destino`"" -Wait
+          & "$destino\extrator-pje.exe" --diagnostico | Where-Object { $_ -notmatch ' \| ' }
+          if ($LASTEXITCODE -ne 0) { throw "diagnóstico do programa instalado falhou" }
+          Start-Process "$destino\unins000.exe" -ArgumentList "/VERYSILENT" -Wait
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extrator-pje-windows
+          path: |
+            dist/ExtratorPJe-*-instalador.exe
+            dist/ExtratorPJe-*-portatil.zip
+          if-no-files-found: error
+
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            dist/ExtratorPJe-*-instalador.exe
+            dist/ExtratorPJe-*-portatil.zip

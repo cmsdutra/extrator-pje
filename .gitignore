@@ -18,3 +18,7 @@ Thumbs.db
 
 *.log
 logs/
+
+# Empacotamento (empacotamento/construir.py)
+dist/
+empacotamento/build/
