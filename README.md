@@ -51,6 +51,7 @@ GNU General Public License for more details.
 6. [Arquitetura e pipeline](#6-arquitetura-e-pipeline)
 7. [Estrutura de arquivos](#7-estrutura-de-arquivos)
 8. [Configuração](#8-configuração)
+9. [Testes](#9-testes)
 
 ---
 
@@ -112,7 +113,8 @@ O comando `main.py` executa o pipeline completo sobre um arquivo PDF do PJe.
 Para cada execução, uma subpasta isolada é criada automaticamente dentro da
 pasta base informada, nomeada com o número do processo e o timestamp.
 Isso garante que múltiplas extrações — do mesmo processo ou de processos
-diferentes — nunca se sobreponham.
+diferentes — nunca se sobreponham (duas execuções do mesmo processo no mesmo
+segundo recebem sufixo `_2`, `_3`, ...).
 
 ```bash
 python main.py <caminho_do_pdf> --output <pasta_base>
@@ -686,6 +688,8 @@ extrator-pje/
 │   ├── orientacao.py
 │   ├── motor.py
 │   └── qualidade.py
+├── tests/
+│   └── test_pipeline.py     # Testes com PDF sintético do PJe
 ├── docs/
 │   └── plano-atualizacao.md # Plano de atualização a partir do cofre
 ├── phases/
@@ -704,7 +708,7 @@ extrator-pje/
 
 ```
 <pasta_base>/
-└── <processo>_<YYYYMMDD_HHMMSS>/   ← subpasta isolada por extração
+└── <processo>_<YYYYMMDD_HHMMSS>/   ← subpasta isolada por extração (_2, _3... se repetir)
     ├── index.json                   ← índice de metadados
     ├── texts/
     │   └── <num>.txt ...            ← uma peça por arquivo
@@ -747,3 +751,17 @@ os módulos de fase para calibrar o comportamento do sistema.
 > **Dica:** Em cartórios com digitalização de baixa qualidade, reduza
 > `MIN_ALPHANUM_CHARS` para `20` e `MIN_LEGIBLE_RATIO` para `0.4` para
 > evitar que o sistema tente OCR em páginas que já têm texto utilizável.
+
+---
+
+## 9. Testes
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+Os testes geram um PDF sintético no formato de exportação do PJe (peça nativa,
+peça escaneada girada 90°, foto sem texto e certidão com bookmark só-título) e
+rodam o pipeline inteiro, além de `cli.py` e `verificar_textos.py`. Levam cerca
+de 20 s. Os testes do pipeline exigem o Tesseract com `por` e `osd`; sem ele,
+são pulados e os demais continuam rodando.

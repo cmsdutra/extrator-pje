@@ -90,16 +90,22 @@ Diferenças em relação ao cofre:
 
 ## Fase 4 — Opcionais
 
-- **Detecção de manuscrito** (`utils/detectar_manuscrito.py`): roteia páginas
-  manuscritas para leitura por visão. Acrescenta `opencv-python` e `numpy`.
-  Avaliar se compensa; o próprio cofre registra que o detector é enviesado
-  para cima em impresso nítido.
-- **Testes automatizados:** adaptar `tests/test_pje.py` do cofre (PDF sintético
-  com peça nativa, escaneada girada e foto sem texto).
-- **Pasta de saída colidindo no mesmo segundo** (problema já existente, também no
-  cofre): duas execuções do mesmo processo no mesmo segundo usam a mesma
-  `<processo>_<YYYYMMDD_HHMMSS>/` e o mesmo arquivo de log. Acrescentar sufixo
-  quando a pasta já existir.
+Testes e pasta de saída ✅ concluídos em 2026-12-07.
+
+- ✅ **Testes automatizados** (`tests/test_pipeline.py`, `unittest`, sem
+  dependência nova): adaptados de `tests/test_pje.py` do cofre, sem os testes
+  de consolidação, injeção e repasse pelo `cli.py` do cofre. Acrescentados:
+  bookmark só-título, marcador por página, desistência cedo do OCR na foto,
+  pendência única em `verificar_textos.py` e colisão da pasta de saída. Os
+  testes do pipeline são pulados quando não há Tesseract com `por` e `osd`.
+- ✅ **Pasta de saída colidindo no mesmo segundo** (problema também do cofre):
+  `_criar_output_dir` acrescenta `_2`, `_3`, ... quando a pasta já existe; o
+  log fica dentro da pasta e deixa de colidir junto.
+- **Detecção de manuscrito** (`utils/detectar_manuscrito.py`), não feita:
+  roteia páginas manuscritas para leitura por visão. Acrescenta
+  `opencv-python` e `numpy`, e o próprio cofre registra que o detector é
+  enviesado para cima em impresso nítido. Hoje a página manuscrita que o OCR
+  não aprova já vira pendência com PNG em `vision_pending/`.
 
 ## Fora do escopo
 

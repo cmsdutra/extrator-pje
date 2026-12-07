@@ -63,11 +63,22 @@ def _numero_processo(pdf_path: Path) -> str:
 
 
 def _criar_output_dir(base: Path, numero: str, timestamp: str) -> Path:
-    """Cria e retorna a pasta de saída isolada para esta extração."""
+    """
+    Cria e retorna a pasta de saída isolada para esta extração.
+
+    Se a pasta já existir (duas execuções do mesmo processo no mesmo segundo),
+    acrescenta sufixo _2, _3, ... em vez de misturar as saídas e o log.
+    """
+    base.mkdir(parents=True, exist_ok=True)
     nome = f"{numero}_{timestamp}"
-    output_dir = base / nome
-    output_dir.mkdir(parents=True, exist_ok=True)
-    return output_dir
+    n = 1
+    while True:
+        output_dir = base / (nome if n == 1 else f"{nome}_{n}")
+        try:
+            output_dir.mkdir()
+            return output_dir
+        except FileExistsError:
+            n += 1
 
 
 def _renderizar_pendencias_visao(
