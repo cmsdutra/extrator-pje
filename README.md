@@ -91,6 +91,11 @@ e, no Windows, as pastas de instalação padrão.
 
 ### Windows (sem Python)
 
+> **Ainda não há release publicada.** Até a primeira sair, o instalador e o ZIP
+> portátil estão no artefato `extrator-pje-windows` das execuções do workflow
+> [Pacote Windows](https://github.com/cmsdutra/extrator-pje/actions/workflows/windows.yml)
+> (baixar exige login no GitHub, e os artefatos expiram).
+
 Baixe o instalador `ExtratorPJe-<versão>-instalador.exe` na página de
 [releases](https://github.com/cmsdutra/extrator-pje/releases) e execute. Não
 precisa de administrador nem de instalar Python ou Tesseract: vêm junto (com
@@ -225,10 +230,6 @@ extrações/
     └── logs/
         └── extrator_pje_20260328_120000.log
 ```
-
-> Cada execução cria sua própria subpasta com timestamp de segundos.
-> Duas execuções do mesmo processo no mesmo segundo ainda colidem
-> (pendência registrada em `docs/plano-atualizacao.md`).
 
 Quando alguma página fica pendente após o OCR, o terminal avisa
 (`OCR pendente após autochecagem: N página(s)`) e a imagem da página fica em
@@ -453,8 +454,13 @@ Opcionalmente, as pendentes são lidas sozinhas ao fim de cada extração (só
 depois da primeira confirmação de envio). Sem interface:
 
 ```bash
-python ler_por_visao.py --indice <pasta>/index.json [--pagina 1003:1] [--perfil ID] [--sim]
+python ler_por_visao.py --indice <pasta>/index.json [--pagina 1003:1] [--perfil ID] [--limite N] [--sim]
 ```
+
+- `--pagina NUM:PÁG` pode ser repetida; sem ela, lê todas as pendentes.
+- `--limite`: máximo de páginas (padrão: o da configuração).
+- `--config`: outro `config-visao.json` (padrão: o da pasta do usuário).
+- `--sim`: não pede confirmação do envio.
 
 Códigos de saída: `0` todas gravadas, `1` alguma não gravada (recusa, indício
 de injeção, erro), `2` erro de uso ou configuração.
@@ -835,10 +841,15 @@ extrator-pje/
 ├── verificar_textos.py      # Verificação de legibilidade por página
 ├── auditar_injecao.py       # Auditoria avulsa de prompt injection
 ├── interface.py             # Inicia a interface web local
+├── aplicativo.py            # Programa do pacote Windows (janela de controle, --diagnostico)
 ├── ler_por_visao.py         # Leitura por IA avulsa das páginas pendentes (opcional)
 ├── versao.py                # Versão do programa
 ├── requirements-web.txt     # Dependências da interface (Flask, waitress)
 ├── requirements-visao.txt   # Dependências da leitura por IA (anthropic, keyring)
+├── requirements-build.txt   # Dependências para gerar o pacote do Windows
+├── empacotamento/           # Pacote do Windows: construir.py, PyInstaller (.spec), Inno Setup (.iss)
+├── .github/workflows/
+│   └── windows.yml          # CI: testes, pacote e instalador do Windows
 ├── web/                     # Interface web: rotas, segurança, telas (templates/, static/)
 ├── requirements.txt         # Dependências Python
 ├── ocr/                     # OCR: Tesseract, orientação, cascata, qualidade
@@ -851,10 +862,13 @@ extrator-pje/
 ├── tests/
 │   ├── test_web.py          # Testes da interface (rotas e segurança)
 │   ├── test_pipeline.py     # Testes com PDF sintético do PJe
+│   ├── test_triagem.py      # Testes da triagem (carimbo repetido, imagem não lida)
+│   ├── test_aplicativo.py   # Testes do programa do pacote Windows
 │   ├── test_injecao.py      # Testes do auditor de prompt injection
 │   └── test_visao.py        # Testes da leitura por IA (servidor HTTP local, sem rede)
 ├── docs/
-│   └── plano-atualizacao.md # Plano de atualização a partir do cofre
+│   ├── plano-atualizacao.md # Plano de atualização a partir do cofre
+│   └── plano-interface.md   # Plano da interface, do pacote Windows e da leitura por IA
 ├── phases/
 │   ├── phase0_index.py      # Geração do índice JSON
 │   ├── phase1_mapping.py    # Mapeamento estrutural do PDF
@@ -866,6 +880,7 @@ extrator-pje/
 │   └── phase7_injecao.py    # Auditoria de prompt injection no pipeline
 └── utils/
     ├── execucao.py          # Andamento e cancelamento (para a interface)
+    ├── pastas.py            # Pasta de configuração do usuário
     └── ruido_pje.py         # Cabeçalhos/rodapés do PJe (triagem e OCR)
 ```
 
@@ -933,5 +948,5 @@ Os testes geram um PDF sintético no formato de exportação do PJe (peça nativ
 com instrução escondida em fonte branca, peça escaneada girada 90°, foto sem
 texto e certidão com bookmark só-título) e rodam o pipeline inteiro, além de
 `cli.py`, `verificar_textos.py` e do auditor de prompt injection. Levam cerca
-de 20 s. Os testes do pipeline exigem o Tesseract com `por` e `osd`; sem ele,
+de 30 s. Os testes do pipeline exigem o Tesseract com `por` e `osd`; sem ele,
 são pulados e os demais continuam rodando.

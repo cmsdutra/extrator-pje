@@ -113,7 +113,8 @@ Específico do fluxo do cofre, não será trazido:
 
 - `comandos.py` (registro no `cli.py` do cofre)
 - `consolidar.py` (layout `raw/` → `source/` das tarefas)
-- varredura de prompt injection (`chaos.trabalho.injecao`)
+- varredura de prompt injection (`chaos.trabalho.injecao`). Feita depois, como
+  pacote local `injecao/`, na Fase 0 de `docs/plano-interface.md`
 - cache de OCR em `.__tmp/` (`chaos.pdf.cache`)
 
 ## Validação de cada fase

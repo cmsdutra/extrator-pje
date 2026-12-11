@@ -185,8 +185,10 @@ Feita depois da Fase 6: o pacote inclui `requirements-visao.txt`.
 
 🔧 Em andamento (2026-12-07). Pronto e conferido no Linux: o pacote montado
 pelo PyInstaller passa no próprio diagnóstico usando o Tesseract embutido
-(254 MB, sendo 105 MB do PyMuPDF). Falta rodar no Windows (GitHub Actions) e
-o teste manual numa máquina Windows. Decisões:
+(254 MB, sendo 105 MB do PyMuPDF). No Windows, o GitHub Actions passa por
+inteiro (testes, pacote, instalador e diagnóstico do programa instalado).
+Falta o teste manual numa máquina Windows e, depois dele, publicar a primeira
+release (tag `v*`). Decisões:
 
 - **`aplicativo.py`** é o programa do executável: sem terminal, então uma
   **janela de controle** (tkinter) reabre o navegador, abre a pasta de saída e
@@ -202,7 +204,12 @@ o teste manual numa máquina Windows. Decisões:
   `por.traineddata` do `tessdata_fast` (o mesmo do Ubuntu); só `por`, `osd` e
   as configurações `txt`/`tsv` vão no pacote.
 - O CI instala o instalador numa pasta **com acento e espaço**, sem
-  administrador, e roda o diagnóstico do programa instalado.
+  administrador, e roda o diagnóstico do programa instalado, com a pasta
+  temporária também acentuada.
+- O Tesseract do Windows abre arquivos pela página de código ANSI e não achava
+  idiomas nem imagens em pasta com acento: `ocr/tesseract.py` passa o caminho
+  curto (8.3) nesses casos.
+- Saída do `extrator-pje.exe` em UTF-8 quando redirecionada para arquivo.
 - Licenças: `LICENSE` (GPL-3.0, que faltava no repositório), componentes
   Python via `pip-licenses`, Tesseract (Apache-2.0).
 - `waitress.serve` duplicava as linhas de log no terminal (chama
@@ -250,9 +257,8 @@ Decisões tomadas na implementação:
   tokens das leituras anteriores da extração; o preço depende do provedor e
   não é estimado.
 
-Hoje nenhuma fase lê imagem com IA: as páginas que o OCR não resolve ficam
-pendentes para transcrição manual (Fase 3) ou para um agente acionado à parte.
-Esta fase acrescenta a leitura automática dessas páginas por um modelo com
+Sem esta fase, as páginas que o OCR não resolve ficam pendentes para
+transcrição manual (Fase 3) ou para um agente acionado à parte. Ela acrescenta a leitura automática dessas páginas por um modelo com
 visão **de qualquer provedor**, **desligada por padrão**. Feita logo depois da Fase 3 (usa a mesma tela de
 revisão) e antes do empacotamento.
 
@@ -338,7 +344,7 @@ ambiente. A tela mostra só os últimos 4 caracteres e tem "Testar conexão".
 - `visao/` com o fluxo comum (render, envio, auditoria, gravação),
   `visao/perfis.py` (perfis e predefinições, guardados em
   `config-visao.json` na pasta de configuração do usuário, sem a chave) e
-  `visao/formatos/` (`openai_compativel.py`, `anthropic.py`, `gemini.py`).
+  `visao/formatos/` (`openai_compativel.py`, `anthropic_messages.py`, `gemini.py`).
 - `requirements-visao.txt` separado (`anthropic`, `keyring`; os outros
   formatos usam só a biblioteca padrão).
   Quem não usa a fase não instala nada a mais; o instalador do Windows inclui.
